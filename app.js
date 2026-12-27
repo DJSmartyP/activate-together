@@ -132,10 +132,20 @@ function badgesPage(){
  return '<div class="controls">'+segments([['either','Either'],['both','Both'],['smarty','Smarty'],['micki','Micki'],['all','All']],badgeFilter,'badgefilter')+'<input id="badgeSearch" type="search" placeholder="Find badge" value="'+esc(badgeQuery)+'" aria-label="Search badges"></div><div class="section-heading"><h2>Badges left</h2><small>'+rows.length+' shown</small></div><div class="badgegrid">'+(rows.length?rows.map(badgeCard).join(''):'<p class="empty">No matching badges.</p>')+'</div>';
 }
 function nextPage(){
- const rows=allRows(),ranked=rows.map(r=>({...r,gaps:r.cells.filter(c=>c.st==='b'||c.st==='s'||c.st==='m'),shared:r.cells.filter(c=>c.st==='b').length,individual:r.cells.filter(c=>c.st==='s'||c.st==='m').length})).filter(r=>r.gaps.length).sort((a,b)=>b.shared-a.shared||b.individual-a.individual||a.g.name.localeCompare(b.g.name));
+ const rows=allRows();
+ const tasks=rows.flatMap(r=>r.cells.filter(c=>['b','s','m'].includes(c.st)).map(c=>({g:r.g,c}))).sort((a,b)=>a.c.level-b.c.level||(Number(b.c.st==='b')-Number(a.c.st==='b'))||a.g.room.name.localeCompare(b.g.room.name)||a.g.name.localeCompare(b.g.name));
+ const tiers=[...new Set(tasks.map(t=>t.c.level))];
+ const cards=tiers.map((level,i)=>{const items=tasks.filter(t=>t.c.level===level);return '<details class="room next-level" data-level="'+level+'" '+(i===0?'open':'')+'><summary><span class="room-name">Level '+level+'</span><span class="room-count">'+items.length+' games</span></summary>'+items.map(t=>'<div class="game next-task"><div><strong>'+esc(t.g.name)+'</strong><small>'+esc(t.g.room.name)+'</small></div><div class="chips">'+chip(t.c)+'</div></div>').join('')+'</details>';}).join('');
  const nearest=badgeRows().filter(r=>r.st==='b'&&ratio(r.x)>=0&&ratio(r.y)>=0&&ratio(r.x)<1&&ratio(r.y)<1).sort((a,b)=>Math.min(ratio(b.x),ratio(b.y))-Math.min(ratio(a.x),ratio(a.y))).slice(0,6);
- const cards=ranked.slice(0,20).map((r,i)=>'<article class="next-card"><div class="next-top"><div class="ordinal">'+String(i+1).padStart(2,'0')+'</div><div><h3>'+esc(r.g.name)+'</h3><div class="sub">'+esc(r.g.room.name)+'</div></div></div><div class="tiny">'+r.shared+' shared · '+r.individual+' individual gaps</div><div class="chips">'+r.gaps.map(chip).join('')+'</div></article>').join('');
- return '<div class="controls">'+rangeSelect()+'</div>'+legend()+'<div class="section-heading"><h2>Play next</h2><small>Most shared gaps first</small></div><div class="next-list">'+(cards||'<p class="empty">No verified unfinished levels available.</p>')+'</div>'+(nearest.length?'<div class="section-heading"><h2>Closest shared badges</h2></div><div class="badgegrid">'+nearest.map(badgeCard).join('')+'</div>':'');
+ return '<div class="controls">'+rangeSelect()+'</div>'+legend()+'<div class="section-heading"><h2>Play next</h2><small>Lowest levels first</small></div><div class="rooms next-tiers">'+(cards||'<p class="empty">No verified unfinished levels available.</p>')+'</div>'+(nearest.length?'<div class="section-heading"><h2>Closest shared badges</h2></div><div class="badgegrid">'+nearest.map(badgeCard).join('')+'</div>':'');
+}
+function completionCards(){
+ const rows=allRows(false),total=rows.reduce((n,r)=>n+r.cells.length,0);
+ return PLAYERS.map((p,i)=>{
+ const known=profile(i)&&catalogue()&&total>0,done=known?rows.reduce((n,r)=>n+r.cells.filter(c=>(i===0?c.a:c.b)>0).length,0):null;
+ const percent=known?100*done/total:null,display=known?((Math.round(percent*10)/10).toFixed(1).replace(/\.0$/,''))+'%':'—';
+ return '<article class="completion-card '+p.colour+'-color" data-player="'+p.colour+'"><div class="completion-head"><div><b>'+esc(p.label)+'</b><small>Co-op completion</small></div><strong>'+display+'</strong></div><div class="milestone-track" role="progressbar" aria-label="'+p.label+' cooperative completion" aria-valuemin="0" aria-valuemax="100" '+(known?'aria-valuenow="'+percent.toFixed(1)+'"':'')+'><span class="fill" style="width:'+(known?percent:0)+'%"></span><i class="milestone half '+(percent!==null&&percent>=50?'reached':'')+'"></i><i class="milestone full '+(percent!==null&&percent>=100?'reached':'')+'"></i></div><div class="milestone-labels"><span>0</span><span>50%</span><span>100%</span></div><small class="done-count">'+(known?fmt(done)+' / '+fmt(total)+' levels cleared':'Unavailable')+'</small></article>';
+ }).join('');
 }
 function compareLine(label,a,b){return '<div class="compare-line"><b class="s-color">'+fmt(a)+'</b><span>'+esc(label)+'</span><b class="m-color">'+fmt(b)+'</b></div>';}
 function comparePage(){
@@ -150,7 +160,7 @@ function comparePage(){
  return '<div class="section-heading"><h2>Compare</h2></div><div class="compare-card"><div class="compare-line"><b class="s-color">Smarty</b><span>Selected venue</span><b class="m-color">Micki</b></div>'+compareLine('Total score',a?.totalScore,b?.totalScore)+compareLine('Rank',a?.playerRank,b?.playerRank)+compareLine('Standing',a?.standing,b?.standing)+compareLine('Co-op levels / '+total,complete(0),complete(1))+compareLine('Badges earned',bn(0),bn(1))+'</div><div class="section-heading"><h2>Game scores</h2></div><div class="controls">'+segments([['cooperative','Cooperative'],['competitive','Competitive']],compareMode,'comparemode')+'<select id="compareGame" aria-label="Choose game">'+gs.map(g=>'<option value="'+esc(g.id)+'" '+(String(g.id)===compareGame?'selected':'')+'>'+esc(g.room?.name+' · '+g.name)+'</option>').join('')+'</select></div><div class="compare-card">'+(scores||'<p class="empty">Scores unavailable</p>')+'</div>';
 }
 function render(){
- const el=$('view');$('metrics').innerHTML=boardMetrics();setStatus();
+ const el=$('view');$('metrics').innerHTML=boardMetrics();$('completion').innerHTML=view==='badges'?'':completionCards();$('completion').hidden=view==='badges';setStatus();
  document.querySelectorAll('.tabs button').forEach(b=>{const active=b.dataset.view===view;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
  el.innerHTML=view==='levels'?levelsPage():view==='badges'?badgesPage():view==='next'?nextPage():comparePage();
 }
