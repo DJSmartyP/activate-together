@@ -102,6 +102,8 @@ function boardMetrics(){
  if(view==='compare')return metric('Both cleared',known?c.c:null,'b')+metric('Smarty cleared',known?c.c+c.m:null,'s')+metric('Micki cleared',known?c.c+c.s:null,'m');
  return metric('Shared gaps',known?c.b:null,'b')+metric('Smarty left',known?c.b+c.s:null,'s')+metric('Micki left',known?c.b+c.m:null,'m');
 }
+const ROOM_ART={'control':0,'hide':1,'hoops':2,'mega grid':3,'mega laser':4,'pipes':5,'press':6,'scan':7,'strike':8,'grid':3,'laser':4};
+function roomArt(name){const id=ROOM_ART[normal(name)];return Number.isInteger(id)?'<span class="room-art" aria-hidden="true" style="background-position:'+(id%3*50)+'% '+(Math.floor(id/3)*50)+'%"></span>':'<span class="room-art generic" aria-hidden="true">&#9733;</span>';}
 function levelsPage(){
  const rows=allRows(),rooms=[...new Set(rows.map(x=>x.g.room.name))].sort((a,b)=>a.localeCompare(b));
  const controls='<div class="controls">'+segments([['either','Either'],['both','Both'],['smarty','Smarty'],['micki','Micki'],['all','All']],filter,'filter')+rangeSelect()+'<select id="roomFilter" aria-label="Room"><option value="all">All rooms</option>'+rooms.map(r=>'<option value="'+esc(r)+'" '+(r===roomFilter?'selected':'')+'>'+esc(r)+'</option>').join('')+'</select></div>';
@@ -109,7 +111,7 @@ function levelsPage(){
  const body=rooms.map(name=>{
  const rs=shown.filter(r=>r.g.room.name===name);if(!rs.length)return '';
  const cs=rs.flatMap(r=>r.cells).filter(c=>allowed(c.st)),known=cs.filter(c=>c.st!=='c'&&c.st!=='u').length;
- return '<details class="room" open><summary><span class="room-name">'+esc(name)+'</span><span class="room-count">'+known+' gaps</span></summary>'+rs.map(r=>{
+ return '<details class="room" open><summary>'+roomArt(name)+'<span class="room-name">'+esc(name)+'</span><span class="room-count">'+known+' gaps</span></summary>'+rs.map(r=>{
  const cs=r.cells.filter(c=>allowed(c.st));return '<div class="game"><div><strong>'+esc(r.g.name)+'</strong><small>'+cs.filter(c=>c.st!=='c'&&c.st!=='u').length+' left</small></div><div class="chips">'+cs.map(chip).join('')+'</div></div>';
  }).join('')+'</details>';
  }).join('');
@@ -126,7 +128,7 @@ function ratio(x){if(!x)return -1;if(x.status)return 1;const total=num(x.totalPr
 function progress(person,x,c){const p=ratio(x),complete=x?.status===true;let label=!x?'—':complete?'✓ Earned':p>=0?fmt(x.progress)+' / '+fmt(x.totalProgress):'Not earned';
  return '<div class="progressrow '+c+'-color"><b class="person-progress">'+miniAvatar(c)+'<span>'+person+'</span></b><div class="track" aria-hidden="true"><span style="width:'+Math.max(0,p*100)+'%"></span></div><span class="'+(complete?'earned':'')+'">'+label+'</span></div>';
 }
-function badgeCard(r){const guide=GUIDE[r.id]||{},where=[guide.room,guide.game&&guide.game!==guide.room?guide.game:null,guide.level?'Level '+guide.level:null].filter(Boolean).join(' · ');const hint=guide.hint||guide.tip?'<details class="badge-guide"><summary>Master guide hints</summary>'+(guide.hint?'<p><b>Hint</b> '+esc(guide.hint)+'</p>':'')+(guide.tip?'<p><b>Tip</b> '+esc(guide.tip)+'</p>':'')+'</details>':'';return '<article class="badge-card"><h3>'+esc(r.name)+'</h3><p>'+esc(r.desc||'Requirement unavailable')+'</p>'+(where?'<div class="badge-target">'+esc(where)+'</div>':'')+progress('S',r.x,'s')+progress('M',r.y,'m')+hint+'</article>';}
+function badgeCard(r){const guide=GUIDE[r.id]||{},where=[guide.room,guide.game&&guide.game!==guide.room?guide.game:null,guide.level?'Level '+guide.level:null].filter(Boolean).join(' · ');const hint=guide.hint||guide.tip?'<details class="badge-guide"><summary>Master guide hints</summary>'+(guide.hint?'<p><b>Hint</b> '+esc(guide.hint)+'</p>':'')+(guide.tip?'<p><b>Tip</b> '+esc(guide.tip)+'</p>':'')+'</details>':'';return '<article class="badge-card" data-state="'+r.st+'"><div class="badge-title"><span class="badge-seal" aria-hidden="true">'+(r.st==='c'?'&#10003;':'&#9733;')+'</span><h3>'+esc(r.name)+'</h3></div><p>'+esc(r.desc||'Requirement unavailable')+'</p>'+(where?'<div class="badge-target">'+esc(where)+'</div>':'')+progress('S',r.x,'s')+progress('M',r.y,'m')+hint+'</article>';}
 function badgesPage(){
  const rows=badgeRows().filter(r=>allowed(r.st,badgeFilter)&&(!badgeQuery||normal(r.name+' '+r.desc).includes(normal(badgeQuery))));
  rows.sort((a,b)=>(b.st==='b')-(a.st==='b')||Math.max(ratio(b.x),ratio(b.y))-Math.max(ratio(a.x),ratio(a.y))||a.name.localeCompare(b.name));
@@ -136,7 +138,7 @@ function nextPage(){
  const rows=allRows();
  const tasks=rows.flatMap(r=>r.cells.filter(c=>['b','s','m'].includes(c.st)).map(c=>({g:r.g,c}))).sort((a,b)=>a.c.level-b.c.level||(Number(b.c.st==='b')-Number(a.c.st==='b'))||a.g.room.name.localeCompare(b.g.room.name)||a.g.name.localeCompare(b.g.name));
  const tiers=[...new Set(tasks.map(t=>t.c.level))];
- const cards=tiers.map((level,i)=>{const items=tasks.filter(t=>t.c.level===level);return '<details class="room next-level" data-level="'+level+'" '+(i===0?'open':'')+'><summary><span class="room-name">Level '+level+'</span><span class="room-count">'+items.length+' games</span></summary>'+items.map(t=>'<div class="game next-task"><div><strong>'+esc(t.g.name)+'</strong><small>'+esc(t.g.room.name)+'</small></div><div class="chips">'+chip(t.c)+'</div></div>').join('')+'</details>';}).join('');
+ const cards=tiers.map((level,i)=>{const items=tasks.filter(t=>t.c.level===level);return '<details class="room next-level" data-level="'+level+'" '+(i===0?'open':'')+'><summary><span class="room-name">Level '+level+'</span><span class="room-count">'+items.length+' games</span></summary>'+items.map(t=>'<div class="game next-task"><div class="task-name">'+roomArt(t.g.room.name)+'<div><strong>'+esc(t.g.name)+'</strong><small>'+esc(t.g.room.name)+'</small></div></div><div class="chips">'+chip(t.c)+'</div></div>').join('')+'</details>';}).join('');
  const nearest=badgeRows().filter(r=>r.st==='b'&&ratio(r.x)>=0&&ratio(r.y)>=0&&ratio(r.x)<1&&ratio(r.y)<1).sort((a,b)=>Math.min(ratio(b.x),ratio(b.y))-Math.min(ratio(a.x),ratio(a.y))).slice(0,6);
  return '<div class="controls">'+rangeSelect()+'</div>'+legend()+'<div class="section-heading"><h2>Play next</h2><small>Lowest levels first</small></div><div class="rooms next-tiers">'+(cards||'<p class="empty">No verified unfinished levels available.</p>')+'</div>'+(nearest.length?'<div class="section-heading"><h2>Closest shared badges</h2></div><div class="badgegrid">'+nearest.map(badgeCard).join('')+'</div>':'');
 }
