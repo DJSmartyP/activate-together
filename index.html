@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070912"><meta name="robots" content="noindex,nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Activate Together</title>
+<link rel="stylesheet" href="style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Tektur:wght@500;700;900&display=swap" rel="stylesheet">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="app">
+<header><div class="brand"><div class="mark" aria-hidden="true"><span></span><span></span><span></span><span></span></div><div><h1>ACTIVATE <em>TOGETHER</em></h1><div class="duo"><span class="smarty-dot"></span> DJ Smarty <span class="micki-dot"></span> Mickilouise</div></div></div><button class="refresh" id="refresh" type="button" aria-label="Refresh scores">↻ <span>Sync</span></button></header>
+<div class="topline"><label for="venue">LOCATION</label><select id="venue" aria-label="Activate location"><option value="92">Watford</option></select><div class="synced" id="syncStatus" role="status">Loading…</div></div>
+<nav class="tabs" aria-label="Views">
+<button data-view="levels" class="active">Levels left</button><button data-view="badges">Badges left</button><button data-view="next">Play next</button><button data-view="compare">Compare</button>
+</nav>
+<main id="main">
+<section id="metrics" class="metrics" aria-label="Summary"></section>
+<div id="dataNotice" class="notice" hidden></div>
+<section id="view"></section>
+</main>
+<footer><span>Source: Activate Scores</span><span id="statusFooter">Read-only</span></footer>
+</div>
+</body></html>
