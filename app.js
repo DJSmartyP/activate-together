@@ -64,6 +64,11 @@ function validLeaderboard(data){
  return data.slice(0,100).map(x=>({playerName:x.playerName,score:num(x.score),rank:positiveInt(x.rank)}));
 }
 function validBadges(data){return validateArray(data,'id').map(x=>{if(typeof x.status!=='boolean')throw Error('Invalid badge status');return {id:x.id,name:textOr(x.name,'Unknown badge'),description:textOr(x.description),status:x.status,progress:num(x.progress),totalProgress:num(x.totalProgress)};});}
+function mergeAnnualSnapshots(record,player,id){
+ let result=ActivateTOC.clean(record,player,id);
+ for(const snapshot of (window.ACTIVATE_TOC_SNAPSHOTS||[]))result=ActivateTOC.mergeSnapshot(result,snapshot,player,id);
+ return result;
+}
 function normalizeCache(){
  // Migrate existing cached records on-device without requesting new data.
  // Invalid records become unavailable, while valid records retain the last-good timestamp.
@@ -74,10 +79,10 @@ function normalizeCache(){
  for(const [id,v] of Object.entries(cache.venues)){
   if(!v||typeof v!=='object'||Array.isArray(v)){delete cache.venues[id];continue;}
   normalize(v,'games',validGames,v);
-  PLAYERS.forEach((p,i)=>{normalize(v,'p'+i,x=>validProfile(x,p,id),v);v['toc'+i]=ActivateTOC.clean(v['toc'+i],p.handle,id);});
+  PLAYERS.forEach((p,i)=>{normalize(v,'p'+i,x=>validProfile(x,p,id),v);v['toc'+i]=mergeAnnualSnapshots(v['toc'+i],p.handle,id);});
   normalize(v,'leaderboard',validLeaderboard,v);
  }
- const v=entry();PLAYERS.forEach((p,i)=>normalize(cache.global,'b'+i,validBadges,v));normalize(cache.global,'directory',validDirectory,v);
+ const v=entry();PLAYERS.forEach((p,i)=>{v['toc'+i]=mergeAnnualSnapshots(v['toc'+i],p.handle,venue);normalize(cache.global,'b'+i,validBadges,v);});normalize(cache.global,'directory',validDirectory,v);
  save();
 }
 function setStatus(){
@@ -257,13 +262,15 @@ function rankButton(i){
  const p=profile(i),position=positiveInt(p?.standing),rank=positiveInt(p?.playerRank);
  return '<button type="button" class="rank-link" data-leaderboard aria-label="'+esc(PLAYERS[i].label)+' venue leaderboard"><span><b>'+(position>0?'#'+fmt(position):'—')+'</b><small>Venue position</small></span><span><b>'+(rank!==null?fmt(rank):'—')+'</b><small>Player rank</small></span><i aria-hidden="true">&#8250;</i></button>';
 }
-function tocSummary(i){return ActivateTOC.summary(entry()['toc'+i],PLAYERS[i].handle,venue);}
+function tocSummary(i){return ActivateTOC.summary(mergeAnnualSnapshots(entry()['toc'+i],PLAYERS[i].handle,venue),PLAYERS[i].handle,venue);}
 function tocMarkup(i){
- const m=tocSummary(i),fresh=m.fresh&&!failuresFor(entry(),'p'+i)['p'+i],n=v=>v===null||v===undefined?'—':fmt(v);
- const status=m.top30===null?'Annual rank unavailable':(fresh?'':'Last verified: ')+(m.top30?'In Top 30':'Outside Top 30');
- const stamp=m.current?.capturedAt?new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(m.current.capturedAt)):'Sync required';
- const note=m.latestAttempt?.status==='rollover-ambiguous'?'Reset not confirmed':m.latestAttempt?.status==='cross-year'?'Sync crossed year boundary':m.current?stamp:'Not verified this year';
- return '<div class="toc-mini" aria-label="Tournament of Champions; year-end rank decides qualification" title="Official annual venue score. Year-end Top 30 qualifies; year inferred from sync date."><div class="toc-mini-head">TOC '+m.year+' <span>Spring '+m.tournamentYear+'</span></div><div class="toc-mini-numbers"><span><small>Annual</small><b>'+n(m.current?.score)+'</b></span><span><small>All-time</small><b>'+n(m.allTime?.score??profile(i)?.totalScore)+'</b></span></div><div class="toc-mini-rank '+(fresh&&m.top30?'qualifying':'')+'"><b>'+(m.rank===null?'':('#'+m.rank+' '))+esc(status)+'</b><small>'+esc(note)+'</small></div></div>';
+ const m=tocSummary(i),n=v=>v===null||v===undefined?'—':fmt(v),fresh=m.fresh&&!failuresFor(entry(),'p'+i)['p'+i];
+ const status=m.top30===null?(m.current?.score===0?'Not ranked yet':'Annual rank unavailable'):(m.top30?'In Top 30':'Outside Top 30');
+ const date=t=>new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(t));
+ const note=m.latestAttempt?.status==='rollover-ambiguous'?'Reset not confirmed · Sync to retry':m.current?(fresh?'Verified ':'Last verified ')+date(m.current.capturedAt):'Sync to check this year';
+ const prior=m.previous[0],oldStatus=prior?.rank==null?'Rank unavailable':prior.rank<=30?'Top 30':'Outside Top 30';
+ const archive=prior?'<div class="toc-history"><b>'+prior.year+' · '+(prior.rank?'#'+prior.rank+' · ':'')+oldStatus+'</b><small>'+n(prior.score)+' points · '+date(prior.capturedAt)+' snapshot</small></div>':'';
+ return '<div class="toc-mini" aria-label="Tournament of Champions; year-end rank decides qualification" title="Official annual venue score. Year-end Top 30 qualifies; year inferred from sync date."><div class="toc-mini-head">TOC '+m.year+' <span>Spring '+m.tournamentYear+'</span></div><div class="toc-mini-numbers"><span><small>Annual</small><b>'+n(m.current?.score)+'</b></span><span><small>All-time</small><b>'+n(m.allTime?.score??profile(i)?.totalScore)+'</b></span></div><div class="toc-mini-rank '+(m.top30?'qualifying':'')+'"><b>'+(m.rank===null?'':('#'+m.rank+' '))+esc(status)+'</b><small>'+esc(note)+'</small></div>'+archive+'</div>';
 }
 function completionCards(){
  const rows=allRows(false),total=rows.reduce((n,r)=>n+r.cells.length,0);
@@ -322,9 +329,30 @@ document.addEventListener('click',e=>{const picker=document.querySelector('.room
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){const picker=document.querySelector('.room-picker[open]');if(picker){picker.open=false;picker.querySelector('summary')?.focus({preventScroll:true});e.preventDefault();}}});
 $('view').addEventListener('change',e=>{const {id,value}=e.target;if(id==='levelAudience'){filter=value;render();$('levelAudience')?.focus({preventScroll:true});}else if(id==='range'){range=value;render();$('range')?.focus({preventScroll:true});}else if(id==='roomFilter'){roomFilter=value;render();}else if(id==='compareGame'){compareGame=value;render();$('compareGame')?.focus({preventScroll:true});}else if(id==='badgeAudience'){badgeFilter=value;render();$('badgeAudience')?.focus({preventScroll:true});}else if(id==='badgeStatus'){badgeMode=value;render();$('badgeStatus')?.focus({preventScroll:true});}});
 $('view').addEventListener('input',e=>{if(e.target.id==='badgeSearch'){const pos=e.target.selectionStart;badgeQuery=e.target.value;render();const input=$('badgeSearch');input?.focus();try{input?.setSelectionRange(pos,pos);}catch{}}});
+// One small annual-only request per player per year when opening an existing cached venue.
+ // No repeat polling: explicit Sync retries failed/ambiguous requests.
+async function refreshMissingAnnual(){
+ if(busy)return;
+ const id=venue,v=entry(id),year=ActivateTOC.yearAt(),pending=[];
+ PLAYERS.forEach((p,i)=>{
+  const key='toc'+i;v[key]=mergeAnnualSnapshots(v[key],p.handle,id);
+  const m=ActivateTOC.summary(v[key],p.handle,id);
+  if(!m.current&&(!v[key].lastAttempt||ActivateTOC.yearAt(v[key].lastAttempt.capturedAt)!==year)&&v['annualAuto'+i]!==year){v['annualAuto'+i]=year;pending.push([p,i]);}
+ });
+ if(!pending.length)return;
+ save();busy=true;setStatus();
+ await Promise.all(pending.map(async ([p,i])=>{
+  const requestedAt=new Date().toISOString(),key='toc'+i;
+  try{const raw=await get('/player/'+enc(p.handle)+'/location/'+enc(id));const receivedAt=new Date().toISOString();
+   v[key]=ActivateTOC.update(v[key],raw,{player:p.handle,locationId:id,requestedAt,receivedAt});
+  }catch{v[key]=ActivateTOC.failed(v[key],{player:p.handle,locationId:id,receivedAt:new Date().toISOString()});}
+ }));
+ busy=false;save();if(venue===id)render();
+}
 function needsInitialFetch(id){const v=cache.venues[id];return !v?.lastAttempt&&!v?.games&&!v?.p0&&!v?.p1;}
-$('venue').addEventListener('change',()=>{if(busy){$('venue').value=venue;return;}venue=$('venue').value;cache.selected=venue;save();roomFilter='all';compareGame='';serial++;ATPolish.onVenueChange(venue);render();if(needsInitialFetch(venue))refresh();});
+$('venue').addEventListener('change',()=>{if(busy){$('venue').value=venue;return;}venue=$('venue').value;cache.selected=venue;save();roomFilter='all';compareGame='';serial++;ATPolish.onVenueChange(venue);render();if(needsInitialFetch(venue))refresh();else refreshMissingAnnual();});
 $('refresh').addEventListener('click',refresh);
-// Load cached scores on reopen and visibility changes; Sync is the only refresh for previously loaded locations.
-normalizeCache();ATPolish.install();fillVenues();render();if(needsInitialFetch(venue))refresh();
-setInterval(()=>{if(!document.hidden&&!busy&&view!=='badges'){const html=completionCards();if(html!==previousCompletionMarkup){const c=document.getElementById('completion');c.innerHTML=html;previousCompletionMarkup=html;}}},60000);
+// Load cached scores; only missing annual year data refreshes once automatically.
+normalizeCache();ATPolish.install();fillVenues();render();if(needsInitialFetch(venue))refresh();else refreshMissingAnnual();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshMissingAnnual();});
+setInterval(()=>{if(!document.hidden&&!busy){refreshMissingAnnual();}if(!document.hidden&&!busy&&view!=='badges'){const html=completionCards();if(html!==previousCompletionMarkup){const c=document.getElementById('completion');c.innerHTML=html;previousCompletionMarkup=html;}}},60000);

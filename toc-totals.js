@@ -63,6 +63,18 @@
     if(!saved||stamp>=saved.capturedAt)next.annual[year]={year,score,rank:asRank(data.yearlyRank),capturedAt:stamp,yearAttribution:'inferred-from-sync-date'};
     return attempt(latest===null?'all-time-unavailable':'ok');
   }
+  // Merge verified public annual snapshots without replacing newer local measurements.
+  function mergeSnapshot(record,data,player,locationId){
+    const next=clean(record,player,locationId);
+    const stamp=iso(data?.capturedAt);
+    if(!stamp||normalName(data?.playerName)!==next.player||asInt(data?.locationId)!==next.locationId)return next;
+    const year=yearAt(stamp),score=asInt(data.yearlyScore),rank=asRank(data.yearlyRank),total=asInt(data.totalScore);
+    if(score===null)return next;
+    if(!next.annual[year]||stamp>next.annual[year].capturedAt)next.annual[year]={year,score,rank,capturedAt:stamp,yearAttribution:'inferred-from-sync-date'};
+    if(total!==null&&(!next.allTime||stamp>next.allTime.capturedAt))next.allTime={score:total,capturedAt:stamp};
+    if(!next.lastAttempt||stamp>next.lastAttempt.capturedAt)next.lastAttempt={status:'ok',capturedAt:stamp};
+    return next;
+  }
   function failed(record,context,status='network-unavailable'){
     const next=clean(record,context.player,context.locationId);
     const capturedAt=iso(context.receivedAt);
@@ -78,5 +90,5 @@
     const fresh=!!(current&&latestAttempt&&['ok','all-time-unavailable'].includes(latestAttempt.status)&&latestAttempt.capturedAt===current.capturedAt&&Date.parse(now)>=Date.parse(current.capturedAt)&&Date.parse(now)-Date.parse(current.capturedAt)<=86400000);
     return {year,tournamentYear:year+1,current,previous,allTime:next.allTime,latestAttempt,fresh,rank:current?.rank??null,top30:current?.rank!=null?current.rank<=30:null};
   }
-  return Object.freeze({yearAt,asInt,asRank,clean,update,failed,summary});
+  return Object.freeze({yearAt,asInt,asRank,clean,update,mergeSnapshot,failed,summary});
 });
