@@ -31,19 +31,25 @@ function validProfile(data,player,id){
  if(data.scores.some(r=>r.gameId===undefined||num(r.highScore)===null))throw Error('Invalid score response');
  return data;
 }
+function validLeaderboard(data){
+ if(!Array.isArray(data)||data.some(x=>!x||typeof x.playerName!=='string'||num(x.score)===null||num(x.rank)===null))throw Error('Invalid leaderboard');
+ if(data.some((x,i)=>i>0&&Number(data[i-1].score)<Number(x.score)))throw Error('Leaderboard order unavailable');
+ return data.slice(0,100);
+}
 function validBadges(data){return validateArray(data,'id').map(x=>{if(typeof x.status!=='boolean')throw Error('Invalid badge status');return x;});}
 function setStatus(){
  const el=$('syncStatus'), current=entry();
- const recs=[current.games,current.p0,current.p1,cache.global.b0,cache.global.b1];
+ const recs=[current.games,current.p0,current.p1,cache.global.b0,cache.global.b1,current.leaderboard];
  const good=recs.filter(Boolean), oldest=good.length?Math.min(...good.map(x=>x.at)):null;
- const at=oldest?new Date(oldest).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'';
- el.textContent=busy?'Syncing…':stale.size?'Sync incomplete':good.length===5?'Synced '+at:good.length?'Partial '+at:'Not synced';
+ const stamp=oldest?new Date(oldest):null,at=stamp?(stamp.toDateString()===new Date().toDateString()?stamp.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):stamp.toLocaleDateString('en-GB',{day:'numeric',month:'short'})+' '+stamp.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})):'';
+ el.title=stamp?'Last successful update: '+stamp.toLocaleString('en-GB')+'. Use Sync to fetch fresh scores.':'Use Sync to fetch scores.';
+ el.textContent=busy?'Syncing…':stale.size?'Sync incomplete':good.length===6?'Synced '+at:good.length?'Partial '+at:'Not synced';
  el.classList.toggle('warn',!!stale.size||!good.length);
  $('refresh').disabled=busy;
  $('statusFooter').textContent=oldest?'Oldest update: '+new Date(oldest).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'Read-only';
  const n=$('dataNotice');
  if(stale.size){n.hidden=false;n.textContent='Some data could not refresh. Last saved results shown where available.';}
- else if(!busy&&good.length<5){n.hidden=false;n.textContent='Some data is unavailable. Unknown values are not counted as gaps.';}
+ else if(!busy&&good.length<6){n.hidden=false;n.textContent='Some data is unavailable. Unknown values are not counted as gaps.';}
  else n.hidden=true;
 }
 function fillVenues(){
@@ -55,10 +61,11 @@ function fillVenues(){
  $('venue').value=venue;
 }
 async function refresh(){
- if(busy)return;busy=true;lastAttempt=Date.now();stale=new Set();const token=++serial,id=venue,v=entry(id);v.touched=Date.now();setStatus();
+ if(busy)return;busy=true;lastAttempt=Date.now();stale=new Set();const token=++serial,id=venue,v=entry(id);v.lastAttempt=lastAttempt;v.touched=Date.now();save();setStatus();
  const tasks=[
   ['games',()=>get('/location/'+enc(id)+'/games').then(a=>validateArray(a,'id')),x=>v.games=record(x)],
   ...PLAYERS.map((p,i)=>['p'+i,()=>get('/player/'+enc(p.handle)+'/location/'+enc(id)).then(x=>validProfile(x,p,id)),x=>v['p'+i]=record(x)]),
+  ['leaderboard',()=>get('/location/'+enc(id)+'/leaderboard').then(validLeaderboard),x=>v.leaderboard=record(x)],
   ...PLAYERS.map((p,i)=>['b'+i,()=>get('/badges/'+enc(p.handle)).then(validBadges),x=>cache.global['b'+i]=record(x)])
  ];
  if(!has(cache.global.directory)||Date.now()-cache.global.directory.at>86400000)tasks.push(['directory',()=>get('/locations').then(x=>validateArray(x,'id')),x=>cache.global.directory=record(x)]);
@@ -95,7 +102,11 @@ function legend(){return '<div class="legend"><span><i class="l-b">2</i>Both nee
 function miniAvatar(person,kind=''){return '<img class="mini-avatar '+kind+'" src="'+(person==='s'?'smarty':'micki')+'-icon.png" alt="" width="28" height="28">';}
 function segments(items,val,attr){return '<div class="segments">'+items.map(([key,label])=>'<button type="button" data-'+attr+'="'+key+'" class="'+(val===key?'active':'')+'" aria-pressed="'+(val===key)+'">'+(key==='smarty'?miniAvatar('s'):key==='micki'?miniAvatar('m'):'')+'<span>'+label+'</span></button>').join('')+'</div>';}
 function rangeSelect(){return '<select id="range" aria-label="Level range"><option value="all" '+(range==='all'?'selected':'')+'>All levels</option><option value="early" '+(range==='early'?'selected':'')+'>Levels 1–5</option><option value="late" '+(range==='late'?'selected':'')+'>Levels 6+</option></select>';}
-function metric(label,n,c){return '<div class="metric '+c+'"><b>'+fmt(n)+'</b><small>'+label+'</small></div>';}
+function metric(label,n,c){
+ const attr=view==='levels'?'filter':view==='badges'?'badgefilter':null,key={b:'both',s:'smarty',m:'micki'}[c],selected=attr&&(attr==='filter'?filter:badgeFilter)===key;
+ const inner='<b>'+fmt(n)+'</b><small>'+esc(label)+'</small>'+(attr?(c==='s'||c==='m'?'<span class="metric-person">'+miniAvatar(c)+'</span>':'')+'<span class="metric-arrow" aria-hidden="true">&#8250;</span>':'');
+ return attr?'<button type="button" class="metric '+c+(selected?' selected':'')+'" data-'+attr+'="'+key+'" aria-pressed="'+!!selected+'" aria-label="'+esc(label)+': '+fmt(n)+'. Show '+(key==='both'?'shared':key==='smarty'?'Smarty':'Micki')+' gaps">'+inner+'</button>':'<div class="metric '+c+'">'+inner+'</div>';
+}
 function boardMetrics(){
  if(view==='badges'){const bs=badgeRows(),known=!!cache.global.b0&&!!cache.global.b1;return metric('Both left',known?bs.filter(x=>x.st==='b').length:null,'b')+metric('Smarty left',activeBadges(0)?activeBadges(0).filter(x=>!x.status).length:null,'s')+metric('Micki left',activeBadges(1)?activeBadges(1).filter(x=>!x.status).length:null,'m');}
  const c=counts(allRows(view!=='compare')), known=catalogue()&&profile(0)&&profile(1);
@@ -104,9 +115,15 @@ function boardMetrics(){
 }
 const ROOM_ART={'control':0,'hide':1,'hoops':2,'mega grid':3,'mega laser':4,'pipes':5,'press':6,'scan':7,'strike':8,'grid':3,'laser':4};
 function roomArt(name){const id=ROOM_ART[normal(name)];return Number.isInteger(id)?'<span class="room-art" aria-hidden="true" style="background-position:'+(id%3*50)+'% '+(Math.floor(id/3)*50)+'%"></span>':'<span class="room-art generic" aria-hidden="true">&#9733;</span>';}
+function roomPicker(rows,rooms){
+ const known=!!catalogue()&&!!profile(0)&&!!profile(1);
+ const count=name=>known?rows.filter(r=>name==='all'||r.g.room.name===name).flatMap(r=>r.cells).filter(c=>allowed(c.st)&&['b','s','m'].includes(c.st)).length:null;
+ const options=['all',...rooms].map(name=>{const label=name==='all'?'All rooms':name;return '<button type="button" class="room-choice" data-room-choice="'+esc(name)+'" aria-pressed="'+(roomFilter===name)+'">'+(name==='all'?'<span class="all-rooms-art" aria-hidden="true">&#9638;</span>':roomArt(name))+'<b>'+esc(label)+'</b><small>'+(known?fmt(count(name))+' left':'Unavailable')+'</small></button>';}).join('');
+ return '<details class="room-picker"><summary aria-label="Choose room: '+esc(roomFilter==='all'?'All rooms':roomFilter)+'"><span class="chosen-room">'+esc(roomFilter==='all'?'All rooms':roomFilter)+'</span></summary><div class="room-deck" role="group" aria-label="Rooms"><div class="room-deck-head"><b>Choose room</b><button type="button" class="close-room-picker" aria-label="Close room chooser">&#10005;</button></div>'+options+'</div></details>';
+}
 function levelsPage(){
  const rows=allRows(),rooms=[...new Set(rows.map(x=>x.g.room.name))].sort((a,b)=>a.localeCompare(b));
- const controls='<div class="controls">'+segments([['either','Either'],['both','Both'],['smarty','Smarty'],['micki','Micki'],['all','All']],filter,'filter')+rangeSelect()+'<select id="roomFilter" aria-label="Room"><option value="all">All rooms</option>'+rooms.map(r=>'<option value="'+esc(r)+'" '+(r===roomFilter?'selected':'')+'>'+esc(r)+'</option>').join('')+'</select></div>';
+ const controls='<div class="controls level-controls">'+segments([['either','Either'],['all','All']],filter,'filter')+rangeSelect()+roomPicker(rows,rooms)+'</div>';
  let shown=rows.filter(r=>(roomFilter==='all'||r.g.room.name===roomFilter)&&r.cells.some(c=>allowed(c.st)));
  const body=rooms.map(name=>{
  const rs=shown.filter(r=>r.g.room.name===name);if(!rs.length)return '';
@@ -132,7 +149,7 @@ function badgeCard(r){const guide=GUIDE[r.id]||{},where=[guide.room,guide.game&&
 function badgesPage(){
  const rows=badgeRows().filter(r=>allowed(r.st,badgeFilter)&&(!badgeQuery||normal(r.name+' '+r.desc).includes(normal(badgeQuery))));
  rows.sort((a,b)=>(b.st==='b')-(a.st==='b')||Math.max(ratio(b.x),ratio(b.y))-Math.max(ratio(a.x),ratio(a.y))||a.name.localeCompare(b.name));
- return '<div class="controls">'+segments([['either','Either'],['both','Both'],['smarty','Smarty'],['micki','Micki'],['all','All']],badgeFilter,'badgefilter')+'<input id="badgeSearch" type="search" placeholder="Find badge" value="'+esc(badgeQuery)+'" aria-label="Search badges"></div><div class="section-heading"><h2>Badges left</h2><small>'+rows.length+' shown</small></div><div class="badgegrid">'+(rows.length?rows.map(badgeCard).join(''):'<p class="empty">No matching badges.</p>')+'</div>';
+ return '<div class="controls badge-controls">'+segments([['either','Either'],['all','All']],badgeFilter,'badgefilter')+'<input id="badgeSearch" type="search" placeholder="Find badge" value="'+esc(badgeQuery)+'" aria-label="Search badges"></div><div class="section-heading"><h2>Badges left</h2><small>'+rows.length+' shown</small></div><div class="badgegrid">'+(rows.length?rows.map(badgeCard).join(''):'<p class="empty">No matching badges.</p>')+'</div>';
 }
 function nextPage(){
  const rows=allRows();
@@ -142,15 +159,31 @@ function nextPage(){
  const nearest=badgeRows().filter(r=>r.st==='b'&&ratio(r.x)>=0&&ratio(r.y)>=0&&ratio(r.x)<1&&ratio(r.y)<1).sort((a,b)=>Math.min(ratio(b.x),ratio(b.y))-Math.min(ratio(a.x),ratio(a.y))).slice(0,6);
  return '<div class="controls">'+rangeSelect()+'</div>'+legend()+'<div class="section-heading"><h2>Play next</h2><small>Lowest levels first</small></div><div class="rooms next-tiers">'+(cards||'<p class="empty">No verified unfinished levels available.</p>')+'</div>'+(nearest.length?'<div class="section-heading"><h2>Closest shared badges</h2></div><div class="badgegrid">'+nearest.map(badgeCard).join('')+'</div>':'');
 }
+function rankButton(i){
+ const p=profile(i),position=num(p?.standing),rank=num(p?.playerRank);
+ return '<button type="button" class="rank-link" data-leaderboard aria-label="'+esc(PLAYERS[i].label)+' venue leaderboard"><span><b>'+(position>0?'#'+fmt(position):'—')+'</b><small>Venue position</small></span><span><b>'+(rank!==null?fmt(rank):'—')+'</b><small>Player rank</small></span><i aria-hidden="true">&#8250;</i></button>';
+}
 function completionCards(){
  const rows=allRows(false),total=rows.reduce((n,r)=>n+r.cells.length,0);
  return PLAYERS.map((p,i)=>{
  const known=profile(i)&&catalogue()&&total>0,done=known?rows.reduce((n,r)=>n+r.cells.filter(c=>(i===0?c.a:c.b)>0).length,0):null;
  const percent=known?100*done/total:null,display=known?((Math.round(percent*10)/10).toFixed(1).replace(/\.0$/,''))+'%':'—';
- return '<article class="completion-card '+p.colour+'-color" data-player="'+p.colour+'"><div class="completion-head"><img class="player-sticker" src="'+(i===0?'smarty':'micki')+'-sticker.png" alt="'+esc(p.label)+' avatar" width="480" height="295"><div class="completion-person"><div class="completion-title"><b>'+esc(p.label)+'</b><strong>'+display+'</strong></div><small>Co-op completion</small></div></div><div class="milestone-track" role="progressbar" aria-label="'+p.label+' cooperative completion" aria-valuemin="0" aria-valuemax="100" '+(known?'aria-valuenow="'+percent.toFixed(1)+'"':'')+'><span class="fill" style="width:'+(known?percent:0)+'%"></span><i class="milestone half '+(percent!==null&&percent>=50?'reached':'')+'"></i><i class="milestone full '+(percent!==null&&percent>=100?'reached':'')+'"></i></div><div class="milestone-labels"><span>0</span><span>50%</span><span>100%</span></div><small class="done-count">'+(known?fmt(done)+' / '+fmt(total)+' levels cleared':'Unavailable')+'</small></article>';
+ return '<article class="completion-card '+p.colour+'-color" data-player="'+p.colour+'"><div class="completion-head"><img class="player-sticker" src="'+(i===0?'smarty':'micki')+'-sticker.png" alt="'+esc(p.label)+' avatar" width="480" height="295"><div class="completion-person"><div class="completion-title"><b>'+esc(p.label)+'</b><strong>'+display+'</strong></div><small>Co-op completion</small></div></div><div class="milestone-track" role="progressbar" aria-label="'+p.label+' cooperative completion" aria-valuemin="0" aria-valuemax="100" '+(known?'aria-valuenow="'+percent.toFixed(1)+'"':'')+'><span class="fill" style="width:'+(known?percent:0)+'%"></span><i class="milestone half '+(percent!==null&&percent>=50?'reached':'')+'"></i><i class="milestone full '+(percent!==null&&percent>=100?'reached':'')+'"></i></div><div class="milestone-labels"><span>0</span><span>50%</span><span>100%</span></div><small class="done-count">'+(known?fmt(done)+' / '+fmt(total)+' levels cleared':'Unavailable')+'</small>'+rankButton(i)+'</article>';
  }).join('');
 }
 function compareLine(label,a,b){return '<div class="compare-line"><b class="s-color">'+fmt(a)+'</b><span>'+esc(label)+'</span><b class="m-color">'+fmt(b)+'</b></div>';}
+function leaderboardPage(){
+ const data=entry().leaderboard?.data;
+ if(!data)return '<section class="leaderboard" id="venueLeaderboard"><h2>Venue leaderboard</h2><p class="empty">Leaderboard unavailable. Sync to load.</p></section>';
+ const top=data.slice(0,50);
+ const row=(name,position,score,rank)=>{
+   const i=PLAYERS.findIndex(p=>normal(p.handle)===normal(name)),p=PLAYERS[i];
+   const cls=i>=0?' class="your-row '+p.colour+'-color"':'';
+   return '<tr'+cls+'><td>'+esc(position)+'</td><th scope="row">'+(p?miniAvatar(p.colour):'')+'<span>'+esc(name)+'</span></th><td>'+fmt(score)+'</td><td>'+fmt(rank)+'</td></tr>';
+ };
+ const extra=PLAYERS.map((p,i)=>({p,profile:profile(i)})).filter(({p,profile})=>profile&&!top.some(x=>normal(x.playerName)===normal(p.handle))&&num(profile.standing)>50);
+ return '<details class="leaderboard" id="venueLeaderboard"><summary><strong>Venue leaderboard</strong><small>Top '+top.length+'</small></summary><div class="leaderboard-table"><table><thead><tr><th scope="col">Pos.</th><th scope="col">Player</th><th scope="col">Score</th><th scope="col">Rank</th></tr></thead><tbody>'+top.map((x,i)=>row(x.playerName,i+1,x.score,x.rank)).join('')+'</tbody>'+(extra.length?'<tbody class="leaderboard-extra"><tr><th colspan="4" scope="rowgroup">Your positions outside top '+top.length+'</th></tr>'+extra.map(({p,profile})=>row(profile.playerName,profile.standing,profile.totalScore,profile.playerRank)).join('')+'</tbody>':'')+'</table></div></details>';
+}
 function comparePage(){
  const a=profile(0),b=profile(1),ca=scoreMap(a),cb=scoreMap(b),rows=allRows(false),total=rows.reduce((n,r)=>n+r.cells.length,0);
  const complete=i=>profile(i)?rows.reduce((n,r)=>n+r.cells.filter(c=>(i===0?c.a:c.b)>0).length,0):null;
@@ -160,19 +193,33 @@ function comparePage(){
  const g=gs.find(g=>String(g.id)===compareGame);let scores='';
  if(g){if(compareMode==='cooperative')scores=levels(g).map(l=>compareLine('Level '+l,scoreAt(ca,g,l),scoreAt(cb,g,l))).join('');
  else {const best=p=>p?Math.max(0,...p.scores.filter(x=>String(x.gameId)===String(g.id)).map(x=>num(x.highScore)||0)):null;scores=compareLine('Best score',best(a),best(b));}}
- return '<div class="section-heading"><h2>Compare</h2></div><div class="compare-card"><div class="compare-line"><b class="s-color compare-player">'+miniAvatar('s')+'Smarty</b><span>Selected venue</span><b class="m-color compare-player">'+miniAvatar('m')+'Micki</b></div>'+compareLine('Total score',a?.totalScore,b?.totalScore)+compareLine('Rank',a?.playerRank,b?.playerRank)+compareLine('Standing',a?.standing,b?.standing)+compareLine('Co-op levels / '+total,complete(0),complete(1))+compareLine('Badges earned',bn(0),bn(1))+'</div><div class="section-heading"><h2>Game scores</h2></div><div class="controls">'+segments([['cooperative','Cooperative'],['competitive','Competitive']],compareMode,'comparemode')+'<select id="compareGame" aria-label="Choose game">'+gs.map(g=>'<option value="'+esc(g.id)+'" '+(String(g.id)===compareGame?'selected':'')+'>'+esc(g.room?.name+' · '+g.name)+'</option>').join('')+'</select></div><div class="compare-card">'+(scores||'<p class="empty">Scores unavailable</p>')+'</div>';
+ return '<div class="section-heading"><h2>Compare</h2></div><div class="compare-card"><div class="compare-line"><b class="s-color compare-player">'+miniAvatar('s')+'Smarty</b><span>Selected venue</span><b class="m-color compare-player">'+miniAvatar('m')+'Micki</b></div>'+compareLine('Total score',a?.totalScore,b?.totalScore)+compareLine('Player rank',a?.playerRank,b?.playerRank)+compareLine('Venue position',a?.standing,b?.standing)+compareLine('Co-op levels / '+total,complete(0),complete(1))+compareLine('Badges earned',bn(0),bn(1))+'</div>'+leaderboardPage()+'<div class="section-heading"><h2>Game scores</h2></div><div class="controls">'+segments([['cooperative','Cooperative'],['competitive','Competitive']],compareMode,'comparemode')+'<select id="compareGame" aria-label="Choose game">'+gs.map(g=>'<option value="'+esc(g.id)+'" '+(String(g.id)===compareGame?'selected':'')+'>'+esc(g.room?.name+' · '+g.name)+'</option>').join('')+'</select></div><div class="compare-card">'+(scores||'<p class="empty">Scores unavailable</p>')+'</div>';
 }
+let previousCompletionMarkup=null;
 function render(){
- const el=$('view');$('metrics').innerHTML=boardMetrics();$('completion').innerHTML=view==='badges'?'':completionCards();$('completion').hidden=view==='badges';setStatus();
+ const el=$('view');const boardWasOpen=!!document.querySelector('details#venueLeaderboard[open]');$('metrics').innerHTML=boardMetrics();
+ const completion=$('completion'),markup=view==='badges'?'':completionCards();
+ if(markup!==previousCompletionMarkup){completion.classList.remove('meter-motion');completion.innerHTML=markup;previousCompletionMarkup=markup;if(markup)requestAnimationFrame(()=>completion.classList.add('meter-motion'));}
+ completion.hidden=view==='badges';setStatus();
  document.querySelectorAll('.tabs button').forEach(b=>{const active=b.dataset.view===view;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
- el.innerHTML=view==='levels'?levelsPage():view==='badges'?badgesPage():view==='next'?nextPage():comparePage();
+ el.innerHTML=view==='levels'?levelsPage():view==='badges'?badgesPage():view==='next'?nextPage():comparePage();if(boardWasOpen&&view==='compare'&&$('venueLeaderboard')?.tagName==='DETAILS')$('venueLeaderboard').open=true;
 }
 document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b){view=b.dataset.view;render();}});
-$('view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.filter){filter=b.dataset.filter;render();}else if(b.dataset.badgefilter){badgeFilter=b.dataset.badgefilter;render();}else if(b.dataset.comparemode){compareMode=b.dataset.comparemode;compareGame='';render();}else if(b.id==='expand'||b.id==='collapse')document.querySelectorAll('details.room').forEach(d=>d.open=b.id==='expand');});
+$('completion').addEventListener('click',e=>{const b=e.target.closest('[data-leaderboard]');if(!b)return;view='compare';render();const board=$('venueLeaderboard');if(!board)return;if(board.tagName==='DETAILS')board.open=true;board.querySelector('summary')?.focus({preventScroll:true});board.scrollIntoView({block:'start',behavior:'instant'});});
+function useFilter(b){if(b.dataset.filter){filter=b.dataset.filter;render();document.querySelector('[data-filter="'+filter+'"]')?.focus({preventScroll:true});return true;}
+ if(b.dataset.badgefilter){badgeFilter=b.dataset.badgefilter;render();document.querySelector('[data-badgefilter="'+badgeFilter+'"]')?.focus({preventScroll:true});return true;}return false;}
+$('metrics').addEventListener('click',e=>{const b=e.target.closest('button.metric');if(b)useFilter(b);});
+$('view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.classList.contains('close-room-picker')){const picker=b.closest('.room-picker');picker.open=false;picker.querySelector('summary')?.focus({preventScroll:true});return;}
+ if(b.dataset.roomChoice!==undefined){roomFilter=b.dataset.roomChoice;render();document.querySelector('.room-picker>summary')?.focus({preventScroll:true});return;}
+ if(useFilter(b))return;
+ if(b.dataset.comparemode){compareMode=b.dataset.comparemode;compareGame='';render();document.querySelector('[data-comparemode="'+compareMode+'"]')?.focus({preventScroll:true});}else if(b.id==='expand'||b.id==='collapse')document.querySelectorAll('details.room').forEach(d=>d.open=b.id==='expand');});
+document.addEventListener('click',e=>{const picker=document.querySelector('.room-picker[open]');if(picker&&!picker.contains(e.target))picker.open=false;});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){const picker=document.querySelector('.room-picker[open]');if(picker){picker.open=false;picker.querySelector('summary')?.focus({preventScroll:true});e.preventDefault();}}});
 $('view').addEventListener('change',e=>{const {id,value}=e.target;if(id==='range'){range=value;render();}else if(id==='roomFilter'){roomFilter=value;render();}else if(id==='compareGame'){compareGame=value;render();}});
 $('view').addEventListener('input',e=>{if(e.target.id==='badgeSearch'){const pos=e.target.selectionStart;badgeQuery=e.target.value;render();const input=$('badgeSearch');input?.focus();try{input?.setSelectionRange(pos,pos);}catch{}}});
-$('venue').addEventListener('change',()=>{venue=$('venue').value;cache.selected=venue;save();roomFilter='all';compareGame='';serial++;busy=false;stale=new Set();render();refresh();});
+function needsInitialFetch(id){const v=cache.venues[id];return !v?.lastAttempt&&!v?.games&&!v?.p0&&!v?.p1;}
+$('venue').addEventListener('change',()=>{venue=$('venue').value;cache.selected=venue;save();roomFilter='all';compareGame='';serial++;busy=false;stale=new Set();render();if(needsInitialFetch(venue))refresh();});
 $('refresh').addEventListener('click',refresh);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-lastAttempt>300000)refresh();});
-setInterval(()=>{if(!document.hidden&&Date.now()-lastAttempt>300000)refresh();},60000);
-fillVenues();render();refresh();
+// Load cached scores on reopen and visibility changes; Sync is the only refresh for previously loaded locations.
+fillVenues();render();if(needsInitialFetch(venue))refresh();
