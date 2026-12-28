@@ -44,3 +44,6 @@ Control: one big pixel display with five podiums. Hide: one centre column and fo
 
 ## Venue standings
 Show real venue position separately from player rank. Use existing read-only leaderboard endpoint once per initial venue load or explicit Sync; retain it with the score cache. Top 50 in server order, with both recognised player handles highlighted. No fake positions or extra polling.
+
+## Individual progress
+Individual level filters include shared gaps but show only the selected player colour and label. Shared shows both. Badge audience and Left/Earned/All status are independently selectable; individual badge cards show only that person.
