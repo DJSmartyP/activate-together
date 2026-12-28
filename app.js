@@ -7,11 +7,31 @@ const $=id=>document.getElementById(id), enc=encodeURIComponent;
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const normal=s=>String(s??'').toLowerCase().trim();
 const fmt=n=>n===null||n===undefined||!Number.isFinite(Number(n))?'—':Number(n).toLocaleString('en-GB');
-const num=n=>n===null||n===undefined||n===''||!Number.isFinite(Number(n))?null:Number(n);
+const num=n=>((typeof n==='number'||(typeof n==='string'&&n.trim()!==''))&&Number.isFinite(Number(n)))?Number(n):null;
+const positiveInt=n=>{const v=num(n);return Number.isInteger(v)&&v>0?v:null;};
+const textOr=(v,fallback='')=>typeof v==='string'?v:fallback;
+const validId=v=>(typeof v==='number'&&Number.isFinite(v))||(typeof v==='string'&&v.trim()!==''&&!['__proto__','prototype','constructor'].includes(v));
 const CKEY='activate-together-cache-v1';
 let cache={venues:{},global:{},selected:'92'}, busy=false, serial=0, view='levels', filter='either', badgeFilter='either', badgeMode='left', range='all', roomFilter='all', badgeQuery='', compareGame='', compareMode='cooperative';
-try{const saved=JSON.parse(localStorage.getItem(CKEY)||'null');if(saved?.venues&&saved?.global) cache=saved;}catch{}
-let venue=String(cache.selected||'92'), stale=new Set(), lastAttempt=0;
+try{const saved=JSON.parse(localStorage.getItem(CKEY)||'null');if(saved?.venues&&typeof saved.venues==='object'&&!Array.isArray(saved.venues)&&saved?.global&&typeof saved.global==='object'&&!Array.isArray(saved.global)) cache=saved;}catch{}
+let venue=String(cache.selected||'92'), lastAttempt=0;
+const GLOBAL_SOURCES=new Set(['b0','b1','directory']);
+function failuresFor(v,name){const store=GLOBAL_SOURCES.has(name)?cache.global:v;if(!store.failures||typeof store.failures!=='object'||Array.isArray(store.failures))store.failures={};return store.failures;}
+function sourceFailure(v,name,state){failuresFor(v,name)[name]={state,at:Date.now()};}
+function sourceSuccess(v,name){delete failuresFor(v,name)[name];}
+function staleSources(v){return ['games','p0','p1','leaderboard','b0','b1','directory'].filter(name=>!!failuresFor(v,name)[name]);}
+const UIKEY='activate-together-preferences-v1';
+let showDuo=false;
+try{
+ const u=JSON.parse(localStorage.getItem(UIKEY)||'{}'), one=(v,options,fallback)=>options.includes(v)?v:fallback;
+ view=one(u.view,['levels','badges','next','compare'],'levels');filter=one(u.filter,['either','all','both','smarty','micki'],'either');
+ badgeFilter=one(u.badgeFilter,['either','both','smarty','micki'],'either');badgeMode=one(u.badgeMode,['left','earned','all'],'left');range=one(u.range,['all','early','late'],'all');
+ compareMode=one(u.compareMode,['cooperative','competitive'],'cooperative');showDuo=u.showDuo===true;
+ if(String(u.venue)===venue&&typeof u.roomFilter==='string')roomFilter=u.roomFilter;
+}catch{}
+function savePrefs(){try{localStorage.setItem(UIKEY,JSON.stringify({view,filter,badgeFilter,badgeMode,range,roomFilter,compareMode,showDuo,venue}));}catch{}}
+function scrollToSection(el){const target=typeof el==='string'?$(el):el;if(target)target.scrollIntoView({block:'start',behavior:'instant'});}
+
 function save(){try{const keys=Object.keys(cache.venues).sort((a,b)=>(cache.venues[b].touched||0)-(cache.venues[a].touched||0));for(const k of keys.slice(8))delete cache.venues[k];localStorage.setItem(CKEY,JSON.stringify(cache));}catch{}}
 function entry(id=venue){return cache.venues[id]||(cache.venues[id]={});}
 const record=(v)=>({data:v,at:Date.now()});
@@ -25,30 +45,53 @@ async function get(path){
   return await resp.json();
  }finally{clearTimeout(timer);}
 }
-function validateArray(data,field){if(!Array.isArray(data)||!data.length||data.some(x=>!x||x[field]===undefined))throw Error('Invalid catalogue');return data;}
+function validateArray(data,field){if(!Array.isArray(data)||!data.length||data.some(x=>!x||typeof x!=='object'||!validId(x[field]))||new Set(data.map(x=>String(x[field]))).size!==data.length)throw Error('Invalid catalogue');return data;}
+function validDirectory(data){return validateArray(data,'id').map(x=>{if(typeof x.name!=='string'||!x.name.trim())throw Error('Invalid venue name');return {id:x.id,name:x.name};});}
+function validGames(data){return validateArray(data,'id').map(x=>{
+ if(typeof x.name!=='string'||!x.name.trim()||typeof x.type!=='string')throw Error('Invalid game');
+ const game={id:x.id,name:x.name,type:x.type,room:typeof x.room?.name==='string'?{name:x.room.name}:null,levels:String(x.levels??'')};
+ if(isCoop(game)&&!isTrivial(game)&&game.levels.trim()){const raw=game.levels.split(',').map(x=>x.trim()).filter(Boolean);if(!game.room?.name||!raw.length||raw.some(x=>!Number.isInteger(Number(x))||Number(x)<1||Number(x)>100))throw Error('Invalid cooperative game levels');}
+ return game;
+});}
 function validProfile(data,player,id){
  if(!data||!Array.isArray(data.scores)||normal(data.playerName)!==normal(player.handle)||String(data.locationId)!==String(id))throw Error('Invalid player response');
- if(data.scores.some(r=>r.gameId===undefined||num(r.highScore)===null))throw Error('Invalid score response');
- return data;
+ if(data.scores.some(r=>!r||!validId(r.gameId)||num(r.highScore)===null||(r.levelId!==null&&r.levelId!==undefined&&r.levelId!==''&&!Number.isInteger(num(r.levelId)))))throw Error('Invalid score response');
+ return {playerName:data.playerName,locationId:data.locationId,standing:positiveInt(data.standing),playerRank:positiveInt(data.playerRank),totalScore:num(data.totalScore),scores:data.scores.map(r=>({gameId:r.gameId,levelId:num(r.levelId),highScore:num(r.highScore)}))};
 }
 function validLeaderboard(data){
- if(!Array.isArray(data)||data.some(x=>!x||typeof x.playerName!=='string'||num(x.score)===null||num(x.rank)===null))throw Error('Invalid leaderboard');
- if(data.some((x,i)=>i>0&&Number(data[i-1].score)<Number(x.score)))throw Error('Leaderboard order unavailable');
- return data.slice(0,100);
+ if(!Array.isArray(data)||data.some(x=>!x||typeof x.playerName!=='string'||!x.playerName.trim()||num(x.score)===null))throw Error('Invalid leaderboard');
+ if(data.some((x,i)=>i>0&&num(data[i-1].score)<num(x.score)))throw Error('Leaderboard order unavailable');
+ return data.slice(0,100).map(x=>({playerName:x.playerName,score:num(x.score),rank:positiveInt(x.rank)}));
 }
-function validBadges(data){return validateArray(data,'id').map(x=>{if(typeof x.status!=='boolean')throw Error('Invalid badge status');return x;});}
+function validBadges(data){return validateArray(data,'id').map(x=>{if(typeof x.status!=='boolean')throw Error('Invalid badge status');return {id:x.id,name:textOr(x.name,'Unknown badge'),description:textOr(x.description),status:x.status,progress:num(x.progress),totalProgress:num(x.totalProgress)};});}
+function normalizeCache(){
+ // Migrate existing cached records on-device without requesting new data.
+ // Invalid records become unavailable, while valid records retain the last-good timestamp.
+ const normalize=(store,name,validator,v)=>{const rec=store[name];if(!rec)return;try{
+  if(!Number.isFinite(rec.at)||rec.at<=0)throw Error('Invalid timestamp');
+  store[name]={data:validator(rec.data),at:rec.at};
+ }catch{delete store[name];sourceFailure(v,name,'failed');}};
+ for(const [id,v] of Object.entries(cache.venues)){
+  if(!v||typeof v!=='object'||Array.isArray(v)){delete cache.venues[id];continue;}
+  normalize(v,'games',validGames,v);
+  PLAYERS.forEach((p,i)=>normalize(v,'p'+i,x=>validProfile(x,p,id),v));
+  normalize(v,'leaderboard',validLeaderboard,v);
+ }
+ const v=entry();PLAYERS.forEach((p,i)=>normalize(cache.global,'b'+i,validBadges,v));normalize(cache.global,'directory',validDirectory,v);
+ save();
+}
 function setStatus(){
- const el=$('syncStatus'), current=entry();
+ const el=$('syncStatus'), current=entry(), stale=staleSources(current);
  const recs=[current.games,current.p0,current.p1,cache.global.b0,cache.global.b1,current.leaderboard];
  const good=recs.filter(Boolean), oldest=good.length?Math.min(...good.map(x=>x.at)):null;
  const stamp=oldest?new Date(oldest):null,at=stamp?(stamp.toDateString()===new Date().toDateString()?stamp.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):stamp.toLocaleDateString('en-GB',{day:'numeric',month:'short'})+' '+stamp.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})):'';
- el.title=stamp?'Last successful update: '+stamp.toLocaleString('en-GB')+'. Use Sync to fetch fresh scores.':'Use Sync to fetch scores.';
- el.textContent=busy?'Syncing…':stale.size?'Sync incomplete':good.length===6?'Synced '+at:good.length?'Partial '+at:'Not synced';
- el.classList.toggle('warn',!!stale.size||!good.length);
- $('refresh').disabled=busy;
+ el.title=stamp?'Oldest last-good update: '+stamp.toLocaleString('en-GB')+'. Use Sync to fetch fresh scores.':'Use Sync to fetch scores.';
+ el.textContent=busy?'Syncing…':stale.length?'Sync incomplete'+(at?' · '+at:''):good.length===6?'Synced '+at:good.length?'Partial '+at:'Not synced';
+ el.classList.toggle('warn',!!stale.length||good.length<6);
+ $('refresh').disabled=busy;$('venue').disabled=busy;
  $('statusFooter').textContent=oldest?'Oldest update: '+new Date(oldest).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'Read-only';
  const n=$('dataNotice');
- if(stale.size){n.hidden=false;n.textContent='Some data could not refresh. Last saved results shown where available.';}
+ if(!busy&&stale.length){n.hidden=false;n.textContent='Some data could not refresh. Last saved results shown where available; missing scores are unknown. Use Sync to retry.';}
  else if(!busy&&good.length<6){n.hidden=false;n.textContent='Some data is unavailable. Unknown values are not counted as gaps.';}
  else n.hidden=true;
 }
@@ -56,25 +99,27 @@ function fillVenues(){
  const dir=cache.global.directory?.data;
  if(!Array.isArray(dir))return;
  const list=dir.slice().filter(x=>x.id!==undefined&&x.name).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
- if(!list.some(x=>String(x.id)===venue))venue='92';
+ if(!list.some(x=>String(x.id)===venue)){venue=list.some(x=>String(x.id)==='92')?'92':String(list[0]?.id??'92');cache.selected=venue;save();}
  $('venue').innerHTML=list.map(x=>'<option value="'+esc(String(x.id))+'">'+esc(x.name)+'</option>').join('');
  $('venue').value=venue;
 }
-async function refresh(){
- if(busy)return;busy=true;lastAttempt=Date.now();stale=new Set();const token=++serial,id=venue,v=entry(id);v.lastAttempt=lastAttempt;v.touched=Date.now();save();setStatus();
+async function refresh(event){
+ if(busy)return;busy=true;lastAttempt=Date.now();const token=++serial,id=venue,v=entry(id),polishBefore=event?.type==='click'?ATPolish.capture(id):null;v.lastAttempt=lastAttempt;v.touched=Date.now();
  const tasks=[
-  ['games',()=>get('/location/'+enc(id)+'/games').then(a=>validateArray(a,'id')),x=>v.games=record(x)],
+  ['games',()=>get('/location/'+enc(id)+'/games').then(validGames),x=>v.games=record(x)],
   ...PLAYERS.map((p,i)=>['p'+i,()=>get('/player/'+enc(p.handle)+'/location/'+enc(id)).then(x=>validProfile(x,p,id)),x=>v['p'+i]=record(x)]),
   ['leaderboard',()=>get('/location/'+enc(id)+'/leaderboard').then(validLeaderboard),x=>v.leaderboard=record(x)],
   ...PLAYERS.map((p,i)=>['b'+i,()=>get('/badges/'+enc(p.handle)).then(validBadges),x=>cache.global['b'+i]=record(x)])
  ];
- if(!has(cache.global.directory)||Date.now()-cache.global.directory.at>86400000)tasks.push(['directory',()=>get('/locations').then(x=>validateArray(x,'id')),x=>cache.global.directory=record(x)]);
+ if(!has(cache.global.directory)||Date.now()-cache.global.directory.at>86400000||failuresFor(v,'directory').directory)tasks.push(['directory',()=>get('/locations').then(validDirectory),x=>cache.global.directory=record(x)]);
+ // Persist unfinished attempts so reopening cannot incorrectly imply a successful sync.
+ for(const [name] of tasks)sourceFailure(v,name,'pending');save();setStatus();
  // Keep concurrency modest to respect the existing proxy's shared rate limiter.
  for(let n=0;n<tasks.length;n+=3){
-   await Promise.all(tasks.slice(n,n+3).map(async ([name,run,commit])=>{try{const result=await run();if(token===serial)commit(result);}catch(err){if(token===serial)stale.add(name);}}));
+   await Promise.all(tasks.slice(n,n+3).map(async ([name,run,commit])=>{try{const result=await run();if(token===serial){commit(result);sourceSuccess(v,name);}}catch(err){if(token===serial)sourceFailure(v,name,'failed');}finally{if(token===serial)save();}}));
    if(token!==serial)return;
  }
- if(token!==serial)return;busy=false;cache.selected=id;save();fillVenues();render();
+ if(token!==serial)return;busy=false;cache.selected=id;save();fillVenues();render();if(event?.type==='click'&&venue===id)ATPolish.completeSync(id,polishBefore,new Set(staleSources(v)));
 }
 function profile(i){return entry()['p'+i]?.data||null;}
 function catalogue(){return entry().games?.data||null;}
@@ -100,43 +145,73 @@ function allowed(st,f=filter){if(f==='all')return true;if(st==='u')return true;i
 function personalLevelState(c,scope){const s=scope==='smarty'?'s':scope==='micki'?'m':null;if(!s)return c.st;const v=s==='s'?c.a:c.b;return v===null?'u':v>0?'c':s;}
 function levelAllowed(c,scope=filter){return allowed(personalLevelState(c,scope),scope);}
 function levelGap(c,scope=filter){return ['b','s','m'].includes(personalLevelState(c,scope));}
-function chip(c,scope='either'){const st=personalLevelState(c,scope);const person=scope==='smarty'?'Smarty':scope==='micki'?'Micki':null;const title=person?(st==='u'?person+' score unavailable':st==='c'?person+' completed this level':person+' needs this level'):st==='b'?'Both need this level':st==='s'?'Smarty needs this level':st==='m'?'Micki needs this level':st==='c'?'Both completed':'Score unavailable';return '<span class="chip '+st+'" role="img" aria-label="Level '+c.level+': '+title+'" title="'+title+'">'+c.level+'<i>'+({b:'S+M',s:'S',m:'M',c:'V',u:'?'})[st]+'</i></span>';}
+function levelCountLabel(cells,unit,scope=filter){
+ const gaps=cells.filter(c=>levelGap(c,scope)).length,unknown=cells.filter(c=>personalLevelState(c,scope)==='u').length;
+ if(unknown)return gaps?fmt(gaps)+' '+unit+' · '+fmt(unknown)+' unknown':fmt(unknown)+' unknown';
+ return fmt(gaps)+' '+unit;
+}
+function knownLevelScope(scope=filter){return !!catalogue()&&(scope==='smarty'?!!profile(0):scope==='micki'?!!profile(1):!!profile(0)&&!!profile(1));}
+function ownLevelCount(rows,i,cleared=false){
+ if(!catalogue()||!profile(i))return null;
+ return rows.reduce((n,r)=>n+r.cells.filter(x=>{const score=i===0?x.a:x.b;return score!==null&&(cleared?score>0:score<=0);}).length,0);
+}
+function chip(c,scope='either'){const st=personalLevelState(c,scope);const person=scope==='smarty'?'Smarty':scope==='micki'?'Micki':null;const title=person?(st==='u'?person+' score unavailable':st==='c'?person+' completed this level':person+' needs this level'):st==='b'?'Both need this level':st==='s'?'Smarty needs this level':st==='m'?'Micki needs this level':st==='c'?'Both completed':'Score unavailable';return '<span class="chip '+st+'" data-level="'+c.level+'" '+(c.level<=10?'style="grid-column:'+c.level+'" ':'')+'role="img" aria-label="Level '+c.level+': '+title+'" title="'+title+'">'+c.level+'<i>'+({b:'S+M',s:'S',m:'M',c:'V',u:'?'})[st]+'</i></span>';}
 
-function legend(scope='either'){if(scope==='smarty'||scope==='micki'){const s=scope==='smarty'?'s':'m',n=s==='s'?'Smarty':'Micki';return '<div class="legend"><span><i class="l-'+s+'">'+s.toUpperCase()+'</i>'+n+' needs</span><span>?</span> Score unavailable</div>';}if(scope==='both')return '<div class="legend"><span><i class="l-b">2</i>Both need</span></div>';return '<div class="legend"><span><i class="l-b">2</i>Both need</span><span><i class="l-s">S</i>Smarty</span><span><i class="l-m">M</i>Micki</span><span><i class="l-c">✓</i>Both cleared</span></div>';}
+function legend(scope='either'){
+ const item=(c,t,label)=>'<span><i class="l-'+c+'">'+t+'</i>'+label+'</span>';
+ if(scope==='smarty'||scope==='micki')return '<div class="legend">'+item(scope==='smarty'?'s':'m',scope==='smarty'?'S':'M',scope==='smarty'?'Smarty needs':'Micki needs')+item('u','?','Score unavailable')+'</div>';
+ if(scope==='both')return '<div class="legend">'+item('b','S+M','Both need')+item('u','?','Score unavailable')+'</div>';
+ return '<div class="legend">'+item('b','S+M','Both need')+item('s','S','Smarty')+item('m','M','Micki')+item('c','✓','Both cleared')+item('u','?','Score unavailable')+'</div>';
+}
 function miniAvatar(person,kind=''){return '<img class="mini-avatar '+kind+'" src="'+(person==='s'?'smarty':'micki')+'-icon.png" alt="" width="28" height="28">';}
 function segments(items,val,attr){return '<div class="segments">'+items.map(([key,label])=>'<button type="button" data-'+attr+'="'+key+'" class="'+(val===key?'active':'')+'" aria-pressed="'+(val===key)+'">'+(key==='smarty'?miniAvatar('s'):key==='micki'?miniAvatar('m'):'')+'<span>'+label+'</span></button>').join('')+'</div>';}
 function rangeSelect(){return '<select id="range" aria-label="Level range"><option value="all" '+(range==='all'?'selected':'')+'>All levels</option><option value="early" '+(range==='early'?'selected':'')+'>Levels 1–5</option><option value="late" '+(range==='late'?'selected':'')+'>Levels 6+</option></select>';}
 function metric(label,n,c){
- const attr=view==='levels'?'filter':view==='badges'?'badgefilter':null,key={b:'both',s:'smarty',m:'micki'}[c],selected=attr&&(attr==='filter'?filter:badgeFilter)===key&&(attr!=='badgefilter'||badgeMode==='left');
- const inner='<b>'+fmt(n)+'</b><small>'+esc(label)+'</small>'+(attr?(c==='s'||c==='m'?'<span class="metric-person">'+miniAvatar(c)+'</span>':'')+'<span class="metric-arrow" aria-hidden="true">&#8250;</span>':'');
- return attr?'<button type="button" class="metric '+c+(selected?' selected':'')+'" data-'+attr+'="'+key+'" aria-pressed="'+!!selected+'" aria-label="'+esc(label)+': '+fmt(n)+'. Show '+(key==='both'?'shared':key==='smarty'?'Smarty':'Micki')+' gaps">'+inner+'</button>':'<div class="metric '+c+'">'+inner+'</div>';
+ const attr=view==='levels'?'filter':view==='badges'?'badgefilter':null,key={b:'both',s:'smarty',m:'micki'}[c],selected=attr&&(attr==='filter'?filter:badgeFilter)===key;
+ const inner='<span class="metric-value"><b>'+fmt(n)+'</b>'+(c==='b'?'<span class="duo-medal" aria-hidden="true">S+M</span>':miniAvatar(c,'metric-face'))+'</span><small>'+esc(label)+'</small>';
+ return attr?'<button type="button" class="metric '+c+(selected?' selected':'')+'" data-'+attr+'="'+key+'" aria-pressed="'+!!selected+'" aria-label="'+esc(label)+': '+fmt(n)+'">'+inner+'</button>':'<div class="metric '+c+'">'+inner+'</div>';
 }
 function boardMetrics(){
- if(view==='badges'){const bs=badgeRows(),known=!!cache.global.b0&&!!cache.global.b1;return metric('Both left',known?bs.filter(x=>x.st==='b').length:null,'b')+metric('Smarty left',activeBadges(0)?activeBadges(0).filter(x=>!x.status).length:null,'s')+metric('Micki left',activeBadges(1)?activeBadges(1).filter(x=>!x.status).length:null,'m');}
- const c=counts(allRows(view!=='compare')), known=catalogue()&&profile(0)&&profile(1);
- if(view==='compare')return metric('Both cleared',known?c.c:null,'b')+metric('Smarty cleared',known?c.c+c.m:null,'s')+metric('Micki cleared',known?c.c+c.s:null,'m');
- return metric('Shared gaps',known?c.b:null,'b')+metric('Smarty left',known?c.b+c.s:null,'s')+metric('Micki left',known?c.b+c.m:null,'m');
+ if(view==='badges'){
+  const bs=badgeRows(),known=!!cache.global.b0&&!!cache.global.b1&&bs.every(r=>r.st!=='u'), mode=badgeMode==='earned'?'earned':badgeMode==='all'?'total':'left';
+  const total=i=>{const arr=activeBadges(i);return arr?(badgeMode==='all'?arr.length:arr.filter(x=>badgeMode==='earned'?x.status===true:x.status===false).length):null};
+  const both=known?bs.filter(x=>badgeMode==='all'?!!x.x&&!!x.y:badgeMode==='earned'?x.st==='c':x.st==='b').length:null;
+  return '<div class="metric-scope">Badge totals · all venues</div>'+metric('Shared '+mode,both,'b')+metric('Smarty '+mode,total(0),'s')+metric('Micki '+mode,total(1),'m');
+ }
+ const rows=allRows(view!=='compare'), scoped=view==='levels'&&roomFilter!=='all'?rows.filter(r=>r.g.room.name===roomFilter):rows,n=scoped.reduce((sum,r)=>sum+r.cells.length,0);
+ const known=knownLevelScope('both');
+ const both=counts(scoped);
+ if(view==='compare')return '<div class="metric-scope">Co-op completion · entire venue</div>'+metric('Both cleared',known?both.c:null,'b')+metric('Smarty cleared',ownLevelCount(scoped,0,true),'s')+metric('Micki cleared',ownLevelCount(scoped,1,true),'m');
+ const left=i=>ownLevelCount(scoped,i);
+ const scope=(view==='levels'&&roomFilter!=='all'?roomFilter:'All rooms')+' · '+(range==='all'?'all levels':range==='early'?'levels 1–5':'levels 6+');
+ return '<div class="metric-scope">'+esc(scope)+' · '+(catalogue()?fmt(n)+' available':'Loading catalogue')+'</div>'+metric('Shared gaps',known?both.b:null,'b')+metric('Smarty left',left(0),'s')+metric('Micki left',left(1),'m');
 }
 const ROOM_ART={'control':0,'hide':1,'hoops':2,'mega grid':3,'mega laser':4,'pipes':5,'press':6,'scan':7,'strike':8,'grid':3,'laser':4};
 function roomArt(name){const id=ROOM_ART[normal(name)];return Number.isInteger(id)?'<span class="room-art" aria-hidden="true" style="background-position:'+(id%3*50)+'% '+(Math.floor(id/3)*50)+'%"></span>':'<span class="room-art generic" aria-hidden="true">&#9733;</span>';}
 function roomPicker(rows,rooms){
- const known=!!catalogue()&&(filter==='smarty'?!!profile(0):filter==='micki'?!!profile(1):!!profile(0)&&!!profile(1));
- const count=name=>known?rows.filter(r=>name==='all'||r.g.room.name===name).flatMap(r=>r.cells).filter(c=>levelAllowed(c)&&levelGap(c)).length:null;
- const options=['all',...rooms].map(name=>{const label=name==='all'?'All rooms':name;return '<button type="button" class="room-choice" data-room-choice="'+esc(name)+'" aria-pressed="'+(roomFilter===name)+'">'+(name==='all'?'<span class="all-rooms-art" aria-hidden="true">&#9638;</span>':roomArt(name))+'<b>'+esc(label)+'</b><small>'+(known?fmt(count(name))+' left':'Unavailable')+'</small></button>';}).join('');
- return '<details class="room-picker"><summary aria-label="Choose room: '+esc(roomFilter==='all'?'All rooms':roomFilter)+'"><span class="chosen-room">'+esc(roomFilter==='all'?'All rooms':roomFilter)+'</span></summary><div class="room-deck" role="group" aria-label="Rooms"><div class="room-deck-head"><b>Choose room</b><button type="button" class="close-room-picker" aria-label="Close room chooser">&#10005;</button></div>'+options+'</div></details>';
+ const known=knownLevelScope();
+ const options=['all',...rooms].map(name=>{
+  const label=name==='all'?'All rooms':name,cells=rows.filter(r=>name==='all'||r.g.room.name===name).flatMap(r=>r.cells),count=known?cells.filter(c=>levelAllowed(c)&&levelGap(c)).length:null,display=known?fmt(count)+' left':cells.length?levelCountLabel(cells,'left'):'Unavailable';
+  const meter=known&&cells.length?'<span class="room-meter" aria-hidden="true"><i style="width:'+Math.min(100,100*count/cells.length)+'%"></i></span>':'';
+  return '<button type="button" class="room-choice" data-room-choice="'+esc(name)+'" aria-pressed="'+(roomFilter===name)+'" aria-label="'+esc(label)+', '+(known?fmt(count)+' gaps of '+fmt(cells.length):display)+'">'+(name==='all'?'<span class="all-rooms-art" aria-hidden="true">&#9638;</span>':roomArt(name))+'<b>'+esc(label)+'</b><small>'+display+'</small>'+meter+'</button>';
+ }).join('');
+ return '<details class="room-picker"><summary aria-label="Choose room: '+esc(roomFilter==='all'?'All rooms':roomFilter)+'"><span class="chosen-room">'+esc(roomFilter==='all'?'Choose room':roomFilter)+'</span></summary><div class="room-deck" role="group" aria-label="Rooms"><div class="room-deck-head"><b>Choose a room</b><button type="button" class="close-room-picker" aria-label="Close room chooser">&#10005;</button></div>'+options+'</div></details>';
 }
 function levelsPage(){
  const rows=allRows(),rooms=[...new Set(rows.map(x=>x.g.room.name))].sort((a,b)=>a.localeCompare(b));
- const controls='<div class="controls level-controls">'+segments([['either','Either'],['all','All']],filter,'filter')+rangeSelect()+roomPicker(rows,rooms)+'</div>';
+ const audience=[['either','Either player'],['both','Shared gaps'],['smarty','Smarty only'],['micki','Micki only'],['all','All level states']].map(([key,label])=>'<option value="'+key+'" '+(key===filter?'selected':'')+'>'+label+'</option>').join('');
+ const controls='<div class="controls level-controls"><select id="levelAudience" aria-label="Who needs the levels">'+audience+'</select>'+rangeSelect()+roomPicker(rows,rooms)+'</div>';
  let shown=rows.filter(r=>(roomFilter==='all'||r.g.room.name===roomFilter)&&r.cells.some(c=>levelAllowed(c)));
  const body=rooms.map(name=>{
- const rs=shown.filter(r=>r.g.room.name===name);if(!rs.length)return '';
- const cs=rs.flatMap(r=>r.cells).filter(c=>levelAllowed(c)),known=cs.filter(c=>levelGap(c)).length;
- return '<details class="room" open><summary>'+roomArt(name)+'<span class="room-name">'+esc(name)+'</span><span class="room-count">'+known+' gaps</span></summary>'+rs.map(r=>{
- const cs=r.cells.filter(c=>levelAllowed(c));return '<div class="game"><div><strong>'+esc(r.g.name)+'</strong><small>'+cs.filter(c=>levelGap(c)).length+' left</small></div><div class="chips">'+cs.map(c=>chip(c,filter)).join('')+'</div></div>';
- }).join('')+'</details>';
+  const rs=shown.filter(r=>r.g.room.name===name);if(!rs.length)return '';
+  const cs=rs.flatMap(r=>r.cells).filter(c=>levelAllowed(c));
+  return '<details class="room" open><summary>'+roomArt(name)+'<span class="room-name">'+esc(name)+'</span><span class="room-count">'+levelCountLabel(cs,'gaps')+'</span></summary>'+rs.map(r=>{
+   const cs=r.cells.filter(c=>levelAllowed(c)), standard=cs.every(c=>c.level<=10);
+   return '<div class="game"><div class="game-label"><strong>'+esc(r.g.name)+'</strong><small>'+levelCountLabel(cs,'left')+'</small></div><div class="chips '+(standard?'aligned':'')+'">'+cs.map(c=>chip(c,filter)).join('')+'</div></div>';
+  }).join('')+'</details>';
  }).join('');
- return controls+legend(filter)+'<div class="section-heading"><h2>'+(filter==='smarty'?"Smarty's levels left":filter==='micki'?"Micki's levels left":filter==='both'?'Shared levels left':'Levels left')+'</h2><div class="details-actions"><button class="small-btn" id="expand">Expand</button><button class="small-btn" id="collapse">Collapse</button></div></div><div class="rooms">'+(body||'<p class="empty">'+(catalogue()?(profile(0)&&profile(1)?'No matching levels.':'Player scores unavailable.'):'Loading game catalogue…')+'</p>')+'</div>';
+ const title=filter==='smarty'?"Smarty's levels left":filter==='micki'?"Micki's levels left":filter==='both'?'Shared levels left':filter==='all'?'All levels':'Levels left';
+ return controls+legend(filter)+'<div class="section-heading"><h2>'+title+'</h2><div class="details-actions"><button class="small-btn" id="expand">Expand</button><button class="small-btn" id="collapse">Collapse</button></div></div><div class="rooms">'+(body||'<p class="empty">'+(catalogue()?(profile(0)&&profile(1)?'No matching levels.':'Player scores unavailable.'):'Loading game catalogue.')+'</p>')+'</div>';
 }
 function activeBadges(i){const data=cache.global['b'+i]?.data;return Array.isArray(data)?data.filter(x=>!EXCLUDED_BADGE_IDS.has(String(x.id))):null;}
 function badgeRows(){
@@ -149,7 +224,13 @@ function ratio(x){if(!x)return -1;if(x.status)return 1;const total=num(x.totalPr
 function progress(person,x,c){const p=ratio(x),complete=x?.status===true;let label=!x?'—':complete?'✓ Earned':p>=0?fmt(x.progress)+' / '+fmt(x.totalProgress):'Not earned';
  return '<div class="progressrow '+c+'-color"><b class="person-progress">'+miniAvatar(c)+'<span>'+person+'</span></b><div class="track" aria-hidden="true"><span style="width:'+Math.max(0,p*100)+'%"></span></div><span class="'+(complete?'earned':'')+'">'+label+'</span></div>';
 }
-function badgeCard(r,scope='either'){const who=scope==='smarty'?'s':scope==='micki'?'m':null;const earned=who==='s'?r.x?.status===true:who==='m'?r.y?.status===true:r.st==='c';const guide=GUIDE[r.id]||{},where=[guide.room,guide.game&&guide.game!==guide.room?guide.game:null,guide.level?'Level '+guide.level:null].filter(Boolean).join(' · ');const hint=guide.hint||guide.tip?'<details class="badge-guide"><summary>Master guide hints</summary>'+(guide.hint?'<p><b>Hint</b> '+esc(guide.hint)+'</p>':'')+(guide.tip?'<p><b>Tip</b> '+esc(guide.tip)+'</p>':'')+'</details>':'';return '<article class="badge-card" data-state="'+r.st+'"><div class="badge-title"><span class="badge-seal" aria-hidden="true">'+(earned?'&#10003;':'&#9733;')+'</span><h3>'+esc(r.name)+'</h3></div><p>'+esc(r.desc||'Requirement unavailable')+'</p>'+(where?'<div class="badge-target">'+esc(where)+'</div>':'')+(who!=='m'?progress('Smarty',r.x,'s'):'')+(who!=='s'?progress('Micki',r.y,'m'):'')+hint+'</article>';}
+function badgeCard(r,scope='either'){
+ const who=scope==='smarty'?'s':scope==='micki'?'m':null, earned=who==='s'?r.x?.status===true:who==='m'?r.y?.status===true:r.st==='c';
+ const guide=GUIDE[r.id]||{},where=[guide.room,guide.game&&guide.game!==guide.room?guide.game:null,guide.level?'Level '+guide.level:null].filter(Boolean).join(' · ');
+ const hint=guide.hint||guide.tip?'<details class="badge-guide"><summary>Master guide hints</summary>'+(guide.hint?'<p><b>Hint</b> '+esc(guide.hint)+'</p>':'')+(guide.tip?'<p><b>Tip</b> '+esc(guide.tip)+'</p>':'')+'</details>':'';
+ const art=Number.isInteger(ROOM_ART[normal(guide.room)])?roomArt(guide.room):'<span class="trophy-mark" aria-hidden="true">★</span>';
+ return '<article class="badge-card '+(earned?'collected':'')+'" data-state="'+r.st+'"><details class="badge-details"><summary class="badge-title"><span class="badge-seal" aria-hidden="true">'+art+(earned?'<i>✓</i>':'')+'</span><h3>'+esc(r.name)+'</h3></summary><div class="badge-description"><p>'+esc(r.desc||'Requirement unavailable')+'</p>'+(where?'<div class="badge-target">'+esc(where)+'</div>':'')+hint+'</div></details>'+(who!=='m'?progress('Smarty',r.x,'s'):'')+(who!=='s'?progress('Micki',r.y,'m'):'')+'</article>';
+}
 function badgeAllowed(r){
  const s=badgeFilter==='smarty'?r.x:badgeFilter==='micki'?r.y:null,personal=badgeFilter==='smarty'||badgeFilter==='micki';
  if(personal)return !!s&&(badgeMode==='all'||(badgeMode==='earned'?s.status===true:s.status===false));
@@ -162,19 +243,18 @@ function badgesPage(){
  rows.sort((a,b)=>score(b)-score(a)||a.name.localeCompare(b.name));
  const opts=(list,val)=>list.map(([k,n])=>'<option value="'+k+'" '+(val===k?'selected':'')+'>'+n+'</option>').join('');
  const subject=badgeFilter==='smarty'?"Smarty's":badgeFilter==='micki'?"Micki's":badgeFilter==='both'?'Shared':'';
- const heading=[subject,badgeMode==='earned'?'earned badges':badgeMode==='left'?'badges left':'badges'].filter(Boolean).join(' ');
+ const heading=[subject||'Both players',badgeMode==='earned'?'earned badges':badgeMode==='left'?'badges left':'badges'].filter(Boolean).join(' ');
  return '<div class="controls badge-controls"><select id="badgeAudience" aria-label="Badge player">'+opts([['either','Both players'],['both','Shared'],['smarty','Smarty'],['micki','Micki']],badgeFilter)+'</select><select id="badgeStatus" aria-label="Badge status">'+opts([['left','Left'],['earned','Earned'],['all','All']],badgeMode)+'</select><input id="badgeSearch" type="search" placeholder="Find badge" value="'+esc(badgeQuery)+'" aria-label="Search badges"></div><div class="section-heading"><h2>'+esc(heading.charAt(0).toUpperCase()+heading.slice(1))+'</h2><small>'+rows.length+' shown</small></div><div class="badgegrid">'+(rows.length?rows.map(r=>badgeCard(r,badgeFilter)).join(''):'<p class="empty">No matching badges.</p>')+'</div>';
 }
 function nextPage(){
- const rows=allRows();
- const tasks=rows.flatMap(r=>r.cells.filter(c=>['b','s','m'].includes(c.st)).map(c=>({g:r.g,c}))).sort((a,b)=>a.c.level-b.c.level||(Number(b.c.st==='b')-Number(a.c.st==='b'))||a.g.room.name.localeCompare(b.g.room.name)||a.g.name.localeCompare(b.g.name));
+ const s=ATPolish.scope(),tasks=ATPolish.nextTasks(allRows(),s);
  const tiers=[...new Set(tasks.map(t=>t.c.level))];
- const cards=tiers.map((level,i)=>{const items=tasks.filter(t=>t.c.level===level);return '<details class="room next-level" data-level="'+level+'" '+(i===0?'open':'')+'><summary><span class="room-name">Level '+level+'</span><span class="room-count">'+items.length+' games</span></summary>'+items.map(t=>'<div class="game next-task"><div class="task-name">'+roomArt(t.g.room.name)+'<div><strong>'+esc(t.g.name)+'</strong><small>'+esc(t.g.room.name)+'</small></div></div><div class="chips">'+chip(t.c)+'</div></div>').join('')+'</details>';}).join('');
- const nearest=badgeRows().filter(r=>r.st==='b'&&ratio(r.x)>=0&&ratio(r.y)>=0&&ratio(r.x)<1&&ratio(r.y)<1).sort((a,b)=>Math.min(ratio(b.x),ratio(b.y))-Math.min(ratio(a.x),ratio(a.y))).slice(0,6);
- return '<div class="controls">'+rangeSelect()+'</div>'+legend()+'<div class="section-heading"><h2>Play next</h2><small>Lowest levels first</small></div><div class="rooms next-tiers">'+(cards||'<p class="empty">No verified unfinished levels available.</p>')+'</div>'+(nearest.length?'<div class="section-heading"><h2>Closest shared badges</h2></div><div class="badgegrid">'+nearest.map(r=>badgeCard(r)).join('')+'</div>':'');
+ const cards=tiers.map((level,i)=>{const items=tasks.filter(t=>t.c.level===level);return '<details class="room next-level" data-level="'+level+'" '+(i===0?'open':'')+'><summary><span class="room-name">Level '+level+'</span><span class="room-count">'+items.length+' games</span></summary>'+items.map(t=>'<div class="game next-task"><div class="task-name">'+roomArt(t.g.room.name)+'<div><strong>'+esc(t.g.name)+'</strong><small>'+esc(t.g.room.name)+'</small></div></div><div class="chips">'+chip(t.c,s)+'</div>'+ATPolish.badgeMarkup(t,s)+'</div>').join('')+'</details>';}).join('');
+ const nearest=s==='either'||s==='both'?badgeRows().filter(r=>r.st==='b'&&ratio(r.x)>=0&&ratio(r.y)>=0&&ratio(r.x)<1&&ratio(r.y)<1).sort((a,b)=>Math.min(ratio(b.x),ratio(b.y))-Math.min(ratio(a.x),ratio(a.y))).slice(0,6):[];
+ return '<div class="controls">'+rangeSelect()+'</div>'+ATPolish.nextActions(tasks)+legend(s)+'<div class="section-heading"><h2>Play next</h2><small>Lowest levels first</small></div><div class="rooms next-tiers">'+(cards||'<p class="empty">No verified unfinished levels available.</p>')+'</div>'+(nearest.length?'<div class="section-heading"><h2>Closest shared badges</h2></div><div class="badgegrid">'+nearest.map(r=>badgeCard(r)).join('')+'</div>':'');
 }
 function rankButton(i){
- const p=profile(i),position=num(p?.standing),rank=num(p?.playerRank);
+ const p=profile(i),position=positiveInt(p?.standing),rank=positiveInt(p?.playerRank);
  return '<button type="button" class="rank-link" data-leaderboard aria-label="'+esc(PLAYERS[i].label)+' venue leaderboard"><span><b>'+(position>0?'#'+fmt(position):'—')+'</b><small>Venue position</small></span><span><b>'+(rank!==null?fmt(rank):'—')+'</b><small>Player rank</small></span><i aria-hidden="true">&#8250;</i></button>';
 }
 function completionCards(){
@@ -182,58 +262,60 @@ function completionCards(){
  return PLAYERS.map((p,i)=>{
  const known=profile(i)&&catalogue()&&total>0,done=known?rows.reduce((n,r)=>n+r.cells.filter(c=>(i===0?c.a:c.b)>0).length,0):null;
  const percent=known?100*done/total:null,display=known?((Math.round(percent*10)/10).toFixed(1).replace(/\.0$/,''))+'%':'—';
- return '<article class="completion-card '+p.colour+'-color" data-player="'+p.colour+'"><div class="completion-head"><img class="player-sticker" src="'+(i===0?'smarty':'micki')+'-sticker.png" alt="'+esc(p.label)+' avatar" width="480" height="295"><div class="completion-person"><div class="completion-title"><b>'+esc(p.label)+'</b><strong>'+display+'</strong></div><small>Co-op completion</small></div></div><div class="milestone-track" role="progressbar" aria-label="'+p.label+' cooperative completion" aria-valuemin="0" aria-valuemax="100" '+(known?'aria-valuenow="'+percent.toFixed(1)+'"':'')+'><span class="fill" style="width:'+(known?percent:0)+'%"></span><i class="milestone half '+(percent!==null&&percent>=50?'reached':'')+'"></i><i class="milestone full '+(percent!==null&&percent>=100?'reached':'')+'"></i></div><div class="milestone-labels"><span>0</span><span>50%</span><span>100%</span></div><small class="done-count">'+(known?fmt(done)+' / '+fmt(total)+' levels cleared':'Unavailable')+'</small>'+rankButton(i)+'</article>';
+ return '<article class="completion-card '+p.colour+'-color" data-player="'+p.colour+'"><div class="completion-head">'+miniAvatar(p.colour,'score-avatar')+'<img class="player-sticker" src="'+(i===0?'smarty':'micki')+'-sticker.png" alt="'+esc(p.label)+' avatar" width="480" height="295"><div class="completion-person"><div class="completion-title"><b>'+esc(p.label)+'</b><strong>'+display+'</strong></div><small>Co-op complete</small></div></div><div class="milestone-track" role="progressbar" aria-label="'+p.label+' cooperative completion" aria-valuemin="0" aria-valuemax="100" '+(known?'aria-valuenow="'+percent.toFixed(1)+'"':'')+'><span class="fill" style="width:'+(known?percent:0)+'%"></span><i class="milestone half '+(percent!==null&&percent>=50?'reached':'')+'"></i><i class="milestone full '+(percent!==null&&percent>=100?'reached':'')+'"></i></div><div class="milestone-labels"><span>0</span><span>50%</span><span>100%</span></div><small class="done-count">'+(known?fmt(done)+' / '+fmt(total)+' levels cleared':'Unavailable')+'</small>'+ATPolish.milestoneMarkup(done,total,i)+rankButton(i)+'</article>';
  }).join('');
 }
 function compareLine(label,a,b){return '<div class="compare-line"><b class="s-color">'+fmt(a)+'</b><span>'+esc(label)+'</span><b class="m-color">'+fmt(b)+'</b></div>';}
 function leaderboardPage(){
  const data=entry().leaderboard?.data;
  if(!data)return '<section class="leaderboard" id="venueLeaderboard"><h2>Venue leaderboard</h2><p class="empty">Leaderboard unavailable. Sync to load.</p></section>';
- const top=data.slice(0,50);
+ const top=data.slice(0,50);if(!top.length)return '<section class="leaderboard" id="venueLeaderboard"><h2>Venue leaderboard</h2><p class="empty">No leaderboard entries returned.</p></section>';
  const row=(name,position,score,rank)=>{
    const i=PLAYERS.findIndex(p=>normal(p.handle)===normal(name)),p=PLAYERS[i];
    const cls=i>=0?' class="your-row '+p.colour+'-color"':'';
    return '<tr'+cls+'><td>'+esc(position)+'</td><th scope="row">'+(p?miniAvatar(p.colour):'')+'<span>'+esc(name)+'</span></th><td>'+fmt(score)+'</td><td>'+fmt(rank)+'</td></tr>';
  };
- const extra=PLAYERS.map((p,i)=>({p,profile:profile(i)})).filter(({p,profile})=>profile&&!top.some(x=>normal(x.playerName)===normal(p.handle))&&num(profile.standing)>50);
- return '<details class="leaderboard" id="venueLeaderboard"><summary><strong>Venue leaderboard</strong><small>Top '+top.length+'</small></summary><div class="leaderboard-table"><table><thead><tr><th scope="col">Pos.</th><th scope="col">Player</th><th scope="col">Score</th><th scope="col">Rank</th></tr></thead><tbody>'+top.map((x,i)=>row(x.playerName,i+1,x.score,x.rank)).join('')+'</tbody>'+(extra.length?'<tbody class="leaderboard-extra"><tr><th colspan="4" scope="rowgroup">Your positions outside top '+top.length+'</th></tr>'+extra.map(({p,profile})=>row(profile.playerName,profile.standing,profile.totalScore,profile.playerRank)).join('')+'</tbody>':'')+'</table></div></details>';
+ const extra=PLAYERS.map((p,i)=>({p,profile:profile(i)})).filter(({p,profile})=>profile&&!top.some(x=>normal(x.playerName)===normal(p.handle))&&positiveInt(profile.standing)!==null);
+ return '<details class="leaderboard" id="venueLeaderboard"><summary><strong>Venue leaderboard</strong><small>Top '+top.length+'</small></summary><div class="score-jump"><button type="button" data-scroll-gamesscores>Game scores ↓</button></div><div class="leaderboard-table"><table><thead><tr><th scope="col">Pos.</th><th scope="col">Player</th><th scope="col">Score</th><th scope="col">Rank</th></tr></thead><tbody>'+top.map((x,i)=>row(x.playerName,i+1,x.score,x.rank)).join('')+'</tbody>'+(extra.length?'<tbody class="leaderboard-extra"><tr><th colspan="4" scope="rowgroup">Your profile positions not in this list</th></tr>'+extra.map(({p,profile})=>row(profile.playerName,profile.standing,profile.totalScore,profile.playerRank)).join('')+'</tbody>':'')+'</table></div></details>';
 }
 function comparePage(){
  const a=profile(0),b=profile(1),ca=scoreMap(a),cb=scoreMap(b),rows=allRows(false),total=rows.reduce((n,r)=>n+r.cells.length,0);
- const complete=i=>profile(i)?rows.reduce((n,r)=>n+r.cells.filter(c=>(i===0?c.a:c.b)>0).length,0):null;
+ const complete=i=>profile(i)&&catalogue()?rows.reduce((n,r)=>n+r.cells.filter(c=>(i===0?c.a:c.b)>0).length,0):null;
  const bn=i=>activeBadges(i)?.filter(x=>x.status).length??null;
  const gs=(catalogue()||[]).filter(g=>compareMode==='competitive'?isCompetitive(g):isCoop(g)&&!isTrivial(g)&&levels(g).length).sort((x,y)=>(x.room?.name+' '+x.name).localeCompare(y.room?.name+' '+y.name));
  if(!gs.some(g=>String(g.id)===compareGame))compareGame=String(gs[0]?.id??'');
  const g=gs.find(g=>String(g.id)===compareGame);let scores='';
  if(g){if(compareMode==='cooperative')scores=levels(g).map(l=>compareLine('Level '+l,scoreAt(ca,g,l),scoreAt(cb,g,l))).join('');
  else {const best=p=>p?Math.max(0,...p.scores.filter(x=>String(x.gameId)===String(g.id)).map(x=>num(x.highScore)||0)):null;scores=compareLine('Best score',best(a),best(b));}}
- return '<div class="section-heading"><h2>Compare</h2></div><div class="compare-card"><div class="compare-line"><b class="s-color compare-player">'+miniAvatar('s')+'Smarty</b><span>Selected venue</span><b class="m-color compare-player">'+miniAvatar('m')+'Micki</b></div>'+compareLine('Total score',a?.totalScore,b?.totalScore)+compareLine('Player rank',a?.playerRank,b?.playerRank)+compareLine('Venue position',a?.standing,b?.standing)+compareLine('Co-op levels / '+total,complete(0),complete(1))+compareLine('Badges earned',bn(0),bn(1))+'</div>'+leaderboardPage()+'<div class="section-heading"><h2>Game scores</h2></div><div class="controls">'+segments([['cooperative','Cooperative'],['competitive','Competitive']],compareMode,'comparemode')+'<select id="compareGame" aria-label="Choose game">'+gs.map(g=>'<option value="'+esc(g.id)+'" '+(String(g.id)===compareGame?'selected':'')+'>'+esc(g.room?.name+' · '+g.name)+'</option>').join('')+'</select></div><div class="compare-card">'+(scores||'<p class="empty">Scores unavailable</p>')+'</div>';
+ return '<div class="section-heading"><h2>Compare</h2></div><div class="compare-card"><div class="compare-line"><b class="s-color compare-player">'+miniAvatar('s')+'Smarty</b><span>Selected venue</span><b class="m-color compare-player">'+miniAvatar('m')+'Micki</b></div>'+compareLine('Total score',a?.totalScore,b?.totalScore)+compareLine('Player rank',a?.playerRank,b?.playerRank)+compareLine('Venue position',a?.standing,b?.standing)+compareLine(catalogue()?'Co-op levels / '+total:'Co-op levels',complete(0),complete(1))+compareLine('Badges earned',bn(0),bn(1))+'</div><div class="compare-links"><button type="button" data-scroll-gamesscores>Game scores ↓</button></div>'+leaderboardPage()+'<div class="section-heading" id="gameScores"><h2>Game scores</h2></div><div class="controls">'+segments([['cooperative','Cooperative'],['competitive','Competitive']],compareMode,'comparemode')+'<select id="compareGame" aria-label="Choose game">'+gs.map(g=>'<option value="'+esc(g.id)+'" '+(String(g.id)===compareGame?'selected':'')+'>'+esc(g.room?.name+' · '+g.name)+'</option>').join('')+'</select></div><div class="compare-card">'+(scores||'<p class="empty">Scores unavailable</p>')+'</div>';
 }
 let previousCompletionMarkup=null;
 function render(){
- const el=$('view');const boardWasOpen=!!document.querySelector('details#venueLeaderboard[open]');$('metrics').innerHTML=boardMetrics();
+ const el=$('view');if(catalogue()&&roomFilter!=='all'&&!coops().some(g=>g.room.name===roomFilter))roomFilter='all';savePrefs();const boardWasOpen=!!document.querySelector('details#venueLeaderboard[open]');$('metrics').innerHTML=boardMetrics();
  const completion=$('completion'),markup=view==='badges'?'':completionCards();
- if(markup!==previousCompletionMarkup){completion.classList.remove('meter-motion');completion.innerHTML=markup;previousCompletionMarkup=markup;if(markup)requestAnimationFrame(()=>completion.classList.add('meter-motion'));}
- completion.hidden=view==='badges';setStatus();
+ if(markup!==previousCompletionMarkup){completion.classList.remove('meter-motion');completion.innerHTML=markup;previousCompletionMarkup=markup;}
+ completion.hidden=view==='badges';$('duoBar').hidden=view==='badges';document.querySelector('.score-cabinet').hidden=view==='badges';document.querySelector('.score-cabinet').classList.toggle('expanded',showDuo);completion.classList.toggle('expanded',showDuo);$('duoExpand').setAttribute('aria-expanded',String(showDuo));$('duoExpand').textContent=showDuo?'Hide details −':'Details +';setStatus();
  document.querySelectorAll('.tabs button').forEach(b=>{const active=b.dataset.view===view;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
  el.innerHTML=view==='levels'?levelsPage():view==='badges'?badgesPage():view==='next'?nextPage():comparePage();if(boardWasOpen&&view==='compare'&&$('venueLeaderboard')?.tagName==='DETAILS')$('venueLeaderboard').open=true;
 }
-document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b){view=b.dataset.view;render();}});
-$('completion').addEventListener('click',e=>{const b=e.target.closest('[data-leaderboard]');if(!b)return;view='compare';render();const board=$('venueLeaderboard');if(!board)return;if(board.tagName==='DETAILS')board.open=true;board.querySelector('summary')?.focus({preventScroll:true});board.scrollIntoView({block:'start',behavior:'instant'});});
+document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b){view=b.dataset.view;render();scrollToSection('view');}});
+$('duoExpand').addEventListener('click',()=>{showDuo=!showDuo;render();});
+$('completion').addEventListener('click',e=>{const b=e.target.closest('[data-leaderboard]');if(!b)return;view='compare';render();const board=$('venueLeaderboard');if(!board)return;if(board.tagName==='DETAILS')board.open=true;const target=board.querySelector('summary,h2');if(target){if(target.tagName==='H2')target.tabIndex=-1;target.focus({preventScroll:true});}board.scrollIntoView({block:'start',behavior:'instant'});});
 function useFilter(b){if(b.dataset.filter){filter=b.dataset.filter;render();document.querySelector('[data-filter="'+filter+'"]')?.focus({preventScroll:true});return true;}
- if(b.dataset.badgefilter){badgeFilter=b.dataset.badgefilter;badgeMode='left';render();document.querySelector('[data-badgefilter="'+badgeFilter+'"]')?.focus({preventScroll:true});return true;}return false;}
+ if(b.dataset.badgefilter){badgeFilter=b.dataset.badgefilter;render();document.querySelector('[data-badgefilter="'+badgeFilter+'"]')?.focus({preventScroll:true});return true;}return false;}
 $('metrics').addEventListener('click',e=>{const b=e.target.closest('button.metric');if(b)useFilter(b);});
 $('view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.hasAttribute('data-scroll-gamesscores')){const board=$('venueLeaderboard');if(board?.tagName==='DETAILS')board.open=false;scrollToSection('gameScores');$('compareGame')?.focus({preventScroll:true});return;}
  if(b.classList.contains('close-room-picker')){const picker=b.closest('.room-picker');picker.open=false;picker.querySelector('summary')?.focus({preventScroll:true});return;}
  if(b.dataset.roomChoice!==undefined){roomFilter=b.dataset.roomChoice;render();document.querySelector('.room-picker>summary')?.focus({preventScroll:true});return;}
  if(useFilter(b))return;
  if(b.dataset.comparemode){compareMode=b.dataset.comparemode;compareGame='';render();document.querySelector('[data-comparemode="'+compareMode+'"]')?.focus({preventScroll:true});}else if(b.id==='expand'||b.id==='collapse')document.querySelectorAll('details.room').forEach(d=>d.open=b.id==='expand');});
 document.addEventListener('click',e=>{const picker=document.querySelector('.room-picker[open]');if(picker&&!picker.contains(e.target))picker.open=false;});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){const picker=document.querySelector('.room-picker[open]');if(picker){picker.open=false;picker.querySelector('summary')?.focus({preventScroll:true});e.preventDefault();}}});
-$('view').addEventListener('change',e=>{const {id,value}=e.target;if(id==='range'){range=value;render();}else if(id==='roomFilter'){roomFilter=value;render();}else if(id==='compareGame'){compareGame=value;render();}else if(id==='badgeAudience'){badgeFilter=value;render();$('badgeAudience')?.focus({preventScroll:true});}else if(id==='badgeStatus'){badgeMode=value;render();$('badgeStatus')?.focus({preventScroll:true});}});
+$('view').addEventListener('change',e=>{const {id,value}=e.target;if(id==='levelAudience'){filter=value;render();$('levelAudience')?.focus({preventScroll:true});}else if(id==='range'){range=value;render();$('range')?.focus({preventScroll:true});}else if(id==='roomFilter'){roomFilter=value;render();}else if(id==='compareGame'){compareGame=value;render();$('compareGame')?.focus({preventScroll:true});}else if(id==='badgeAudience'){badgeFilter=value;render();$('badgeAudience')?.focus({preventScroll:true});}else if(id==='badgeStatus'){badgeMode=value;render();$('badgeStatus')?.focus({preventScroll:true});}});
 $('view').addEventListener('input',e=>{if(e.target.id==='badgeSearch'){const pos=e.target.selectionStart;badgeQuery=e.target.value;render();const input=$('badgeSearch');input?.focus();try{input?.setSelectionRange(pos,pos);}catch{}}});
 function needsInitialFetch(id){const v=cache.venues[id];return !v?.lastAttempt&&!v?.games&&!v?.p0&&!v?.p1;}
-$('venue').addEventListener('change',()=>{venue=$('venue').value;cache.selected=venue;save();roomFilter='all';compareGame='';serial++;busy=false;stale=new Set();render();if(needsInitialFetch(venue))refresh();});
+$('venue').addEventListener('change',()=>{if(busy){$('venue').value=venue;return;}venue=$('venue').value;cache.selected=venue;save();roomFilter='all';compareGame='';serial++;ATPolish.onVenueChange(venue);render();if(needsInitialFetch(venue))refresh();});
 $('refresh').addEventListener('click',refresh);
 // Load cached scores on reopen and visibility changes; Sync is the only refresh for previously loaded locations.
-fillVenues();render();if(needsInitialFetch(venue))refresh();
+normalizeCache();ATPolish.install();fillVenues();render();if(needsInitialFetch(venue))refresh();

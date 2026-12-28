@@ -47,3 +47,6 @@ Show real venue position separately from player rank. Use existing read-only lea
 
 ## Individual progress
 Individual level filters include shared gaps but show only the selected player colour and label. Shared shows both. Badge audience and Left/Earned/All status are independently selectable; individual badge cards show only that person.
+
+## v9 cabinet, reliability and polish
+Use the compact arcade score cabinet with optional full portraits, scoped metrics, keyboard-accessible room chooser and aligned level grid. Remember view/filter/range for this device. Explicit Sync is the only refresh of a previously visited venue; retain per-source failure state, last-good counts and honest unknowns. Milestone buttons and lowest-verified-level Pick one are cache-derived; badge opportunities appear only for exact master-guide room/game/level matches. Sync summary announces verified gains from matching before/after sources only; no background requests, fabricated scores or advice. Use optional reduced-motion transitions and safe-area icon.
