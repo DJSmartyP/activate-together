@@ -61,9 +61,9 @@ const ATPolish=(()=>{
  function pickMarkup(t){
    return t?'<div class="polish-suggestion">'+roomArt(t.g.room.name)+'<div><strong>'+escText(t.g.name)+'</strong><small>'+escText(t.g.room.name)+' &middot; Level '+t.c.level+'</small></div>'+chip(t.c,scope())+'</div>':'';
  }
- function nextActions(tasks){
+ function nextActions(){
    const s=scope();
-   return '<div class="polish-actions"><select id="polishNextScope" aria-label="Whose gaps to plan">'+[['either','Either player'],['both','Shared'],['smarty','Smarty'],['micki','Micki']].map(([v,n])=>'<option value="'+v+'" '+(v===s?'selected':'')+'>'+n+'</option>').join('')+'</select><button type="button" class="polish-pick" id="polishPick" '+(!tasks.length?'disabled':'')+'>Pick one'+(tasks.length?' <span>Level '+tasks[0].c.level+'</span>':'')+'</button></div><div class="polish-pick-result" id="polishPickResult" aria-live="polite">'+pickMarkup(livePicks(tasks))+'</div>';
+   return '<select id="polishNextScope" aria-label="Whose gaps to plan">'+[['either','Either player'],['both','Shared'],['smarty','Smarty'],['micki','Micki']].map(([v,n])=>'<option value="'+v+'" '+(v===s?'selected':'')+'>'+n+'</option>').join('')+'</select>';
  }
  function choose(){
    const tasks=nextTasks(allRows(),scope()),selection=pickCandidate(tasks,Math.random,livePicks(tasks)?picked.key:null);
@@ -73,8 +73,7 @@ const ATPolish=(()=>{
  }
  function install(){
    document.addEventListener('click',e=>{
-     const b=e.target.closest?.('[data-polish-milestone],#polishPick');if(!b)return;
-     if(b.id==='polishPick'){choose();return;}
+     const b=e.target.closest?.('[data-polish-milestone]');if(!b)return;
      filter=scopeFor(b.dataset.polishMilestone);range='all';view='next';picked=null;render();
      const h=document.querySelector('#view .section-heading h2')||document.getElementById('polishPick');if(h){h.setAttribute('tabindex','-1');h.focus({preventScroll:true});h.scrollIntoView({block:'start',behavior:'instant'});}
    });

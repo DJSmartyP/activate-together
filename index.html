@@ -10,13 +10,13 @@
 <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=9">
-<link rel="stylesheet" href="polish.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="polish.css?v=10">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Tektur:wght@500;700;900&display=swap" rel="stylesheet">
-<script src="polish.js?v=9" defer></script>
-<script src="app.js?v=9" defer></script>
+<script src="polish.js?v=10" defer></script>
+<script src="app.js?v=10" defer></script>
 </head>
 <body>
 <div class="app">
@@ -26,7 +26,7 @@
 <button data-view="levels" class="active"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span><span>Levels left</span></button><button data-view="badges"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="m12 2 3.2 6.6 7.3 1-5.3 5.1 1.3 7.3-6.5-3.4-6.5 3.4 1.3-7.3-5.3-5.1 7.3-1z" fill="currentColor" stroke="none"/></svg></span><span>Badges</span></button><button data-view="next"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M7 3.5 21 12 7 20.5z" fill="currentColor" stroke="none"/></svg></span><span>Play next</span></button><button data-view="compare"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/></svg></span><span>Compare</span></button>
 </nav>
 <main id="main">
-<section class="score-cabinet" aria-label="Player scoreboard"><div id="duoBar" class="duo-bar"><span>CO-OP · ENTIRE VENUE</span><button id="duoExpand" type="button" aria-expanded="false" aria-controls="completion">Details +</button></div><section id="completion" class="completion" aria-label="Cooperative level completion"></section></section><section id="metrics" class="metrics" aria-label="Summary"></section>
+<section class="score-cabinet expanded" aria-label="Player scoreboard"><div id="duoBar" class="duo-bar"><span>CO-OP · ENTIRE VENUE</span></div><section id="completion" class="completion expanded" aria-label="Cooperative level completion"></section></section><section id="metrics" class="metrics" aria-label="Summary"></section>
 <div id="dataNotice" class="notice" hidden></div>
 <section id="view" tabindex="-1"></section>
 </main>
