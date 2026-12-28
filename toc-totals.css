@@ -1,0 +1,9 @@
+.toc-mini{border:1px solid #66758a66;border-radius:10px;margin-top:6px;padding:7px 8px;background:#070b15;color:#f0f4fc;min-width:0}
+.toc-mini-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px;font-weight:800;font-size:12px;letter-spacing:.03em}
+.toc-mini-head span,.toc-mini small{color:#b6c3d7;font-size:11px;line-height:1.3;letter-spacing:0;font-weight:500}
+.toc-mini-numbers{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:5px 0}
+.toc-mini-numbers span{min-width:0;display:grid;gap:2px}
+.toc-mini-numbers b{font-size:clamp(13px,3.7vw,20px);font-variant-numeric:tabular-nums;line-height:1.1;overflow-wrap:anywhere}
+.toc-mini-rank{display:grid;gap:2px;line-height:1.25;font-size:11px;color:#d8e2f5}
+.toc-mini-rank.qualifying b{color:#a7f3b4}
+@media(max-width:360px){.toc-mini{padding:6px 5px}.toc-mini-head span{display:block}.toc-mini-numbers{grid-template-columns:1fr}.toc-mini-rank{font-size:11px}}

@@ -74,7 +74,7 @@ function normalizeCache(){
  for(const [id,v] of Object.entries(cache.venues)){
   if(!v||typeof v!=='object'||Array.isArray(v)){delete cache.venues[id];continue;}
   normalize(v,'games',validGames,v);
-  PLAYERS.forEach((p,i)=>normalize(v,'p'+i,x=>validProfile(x,p,id),v));
+  PLAYERS.forEach((p,i)=>{normalize(v,'p'+i,x=>validProfile(x,p,id),v);v['toc'+i]=ActivateTOC.clean(v['toc'+i],p.handle,id);});
   normalize(v,'leaderboard',validLeaderboard,v);
  }
  const v=entry();PLAYERS.forEach((p,i)=>normalize(cache.global,'b'+i,validBadges,v));normalize(cache.global,'directory',validDirectory,v);
@@ -107,7 +107,7 @@ async function refresh(event){
  if(busy)return;busy=true;lastAttempt=Date.now();const token=++serial,id=venue,v=entry(id),polishBefore=event?.type==='click'?ATPolish.capture(id):null;v.lastAttempt=lastAttempt;v.touched=Date.now();
  const tasks=[
   ['games',()=>get('/location/'+enc(id)+'/games').then(validGames),x=>v.games=record(x)],
-  ...PLAYERS.map((p,i)=>['p'+i,()=>get('/player/'+enc(p.handle)+'/location/'+enc(id)).then(x=>validProfile(x,p,id)),x=>v['p'+i]=record(x)]),
+  ...PLAYERS.map((p,i)=>['p'+i,async()=>{const requestedAt=new Date().toISOString(); const raw=await get('/player/'+enc(p.handle)+'/location/'+enc(id));const receivedAt=new Date().toISOString();return {profile:validProfile(raw,p,id),raw,requestedAt,receivedAt};},x=>{v['p'+i]=record(x.profile);v['toc'+i]=ActivateTOC.update(v['toc'+i],x.raw,{player:p.handle,locationId:id,requestedAt:x.requestedAt,receivedAt:x.receivedAt});}]),
   ['leaderboard',()=>get('/location/'+enc(id)+'/leaderboard').then(validLeaderboard),x=>v.leaderboard=record(x)],
   ...PLAYERS.map((p,i)=>['b'+i,()=>get('/badges/'+enc(p.handle)).then(validBadges),x=>cache.global['b'+i]=record(x)])
  ];
@@ -116,7 +116,7 @@ async function refresh(event){
  for(const [name] of tasks)sourceFailure(v,name,'pending');save();setStatus();
  // Keep concurrency modest to respect the existing proxy's shared rate limiter.
  for(let n=0;n<tasks.length;n+=3){
-   await Promise.all(tasks.slice(n,n+3).map(async ([name,run,commit])=>{try{const result=await run();if(token===serial){commit(result);sourceSuccess(v,name);}}catch(err){if(token===serial)sourceFailure(v,name,'failed');}finally{if(token===serial)save();}}));
+   await Promise.all(tasks.slice(n,n+3).map(async ([name,run,commit])=>{try{const result=await run();if(token===serial){commit(result);sourceSuccess(v,name);}}catch(err){if(token===serial){sourceFailure(v,name,'failed');if(name==='p0'||name==='p1'){const i=Number(name[1]);v['toc'+i]=ActivateTOC.failed(v['toc'+i],{player:PLAYERS[i].handle,locationId:id,receivedAt:new Date().toISOString()});}}}finally{if(token===serial)save();}}));
    if(token!==serial)return;
  }
  if(token!==serial)return;busy=false;cache.selected=id;save();fillVenues();render();if(event?.type==='click'&&venue===id)ATPolish.completeSync(id,polishBefore,new Set(staleSources(v)));
@@ -257,12 +257,20 @@ function rankButton(i){
  const p=profile(i),position=positiveInt(p?.standing),rank=positiveInt(p?.playerRank);
  return '<button type="button" class="rank-link" data-leaderboard aria-label="'+esc(PLAYERS[i].label)+' venue leaderboard"><span><b>'+(position>0?'#'+fmt(position):'—')+'</b><small>Venue position</small></span><span><b>'+(rank!==null?fmt(rank):'—')+'</b><small>Player rank</small></span><i aria-hidden="true">&#8250;</i></button>';
 }
+function tocSummary(i){return ActivateTOC.summary(entry()['toc'+i],PLAYERS[i].handle,venue);}
+function tocMarkup(i){
+ const m=tocSummary(i),fresh=m.fresh&&!failuresFor(entry(),'p'+i)['p'+i],n=v=>v===null||v===undefined?'—':fmt(v);
+ const status=m.top30===null?'Annual rank unavailable':(fresh?'':'Last verified: ')+(m.top30?'In Top 30':'Outside Top 30');
+ const stamp=m.current?.capturedAt?new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(m.current.capturedAt)):'Sync required';
+ const note=m.latestAttempt?.status==='rollover-ambiguous'?'Reset not confirmed':m.latestAttempt?.status==='cross-year'?'Sync crossed year boundary':m.current?stamp:'Not verified this year';
+ return '<div class="toc-mini" aria-label="Tournament of Champions; year-end rank decides qualification" title="Official annual venue score. Year-end Top 30 qualifies; year inferred from sync date."><div class="toc-mini-head">TOC '+m.year+' <span>Spring '+m.tournamentYear+'</span></div><div class="toc-mini-numbers"><span><small>Annual</small><b>'+n(m.current?.score)+'</b></span><span><small>All-time</small><b>'+n(m.allTime?.score??profile(i)?.totalScore)+'</b></span></div><div class="toc-mini-rank '+(fresh&&m.top30?'qualifying':'')+'"><b>'+(m.rank===null?'':('#'+m.rank+' '))+esc(status)+'</b><small>'+esc(note)+'</small></div></div>';
+}
 function completionCards(){
  const rows=allRows(false),total=rows.reduce((n,r)=>n+r.cells.length,0);
  return PLAYERS.map((p,i)=>{
  const known=profile(i)&&catalogue()&&total>0,done=known?rows.reduce((n,r)=>n+r.cells.filter(c=>(i===0?c.a:c.b)>0).length,0):null;
  const percent=known?100*done/total:null,display=known?((Math.round(percent*10)/10).toFixed(1).replace(/\.0$/,''))+'%':'—';
- return '<article class="completion-card '+p.colour+'-color" data-player="'+p.colour+'"><div class="completion-head">'+miniAvatar(p.colour,'score-avatar')+'<img class="player-sticker" src="'+(i===0?'smarty':'micki')+'-sticker.png" alt="'+esc(p.label)+' avatar" width="480" height="295"><div class="completion-person"><div class="completion-title"><b>'+esc(p.label)+'</b><strong>'+display+'</strong></div><small>Co-op complete</small></div></div><div class="milestone-track" role="progressbar" aria-label="'+p.label+' cooperative completion" aria-valuemin="0" aria-valuemax="100" '+(known?'aria-valuenow="'+percent.toFixed(1)+'"':'')+'><span class="fill" style="width:'+(known?percent:0)+'%"></span><i class="milestone half '+(percent!==null&&percent>=50?'reached':'')+'"></i><i class="milestone full '+(percent!==null&&percent>=100?'reached':'')+'"></i></div><div class="milestone-labels"><span>0</span><span>50%</span><span>100%</span></div><small class="done-count">'+(known?fmt(done)+' / '+fmt(total)+' levels cleared':'Unavailable')+'</small>'+ATPolish.milestoneMarkup(done,total,i)+rankButton(i)+'</article>';
+ return '<article class="completion-card '+p.colour+'-color" data-player="'+p.colour+'"><div class="completion-head">'+miniAvatar(p.colour,'score-avatar')+'<img class="player-sticker" src="'+(i===0?'smarty':'micki')+'-sticker.png" alt="'+esc(p.label)+' avatar" width="480" height="295"><div class="completion-person"><div class="completion-title"><b>'+esc(p.label)+'</b><strong>'+display+'</strong></div><small>Co-op complete</small></div></div><div class="milestone-track" role="progressbar" aria-label="'+p.label+' cooperative completion" aria-valuemin="0" aria-valuemax="100" '+(known?'aria-valuenow="'+percent.toFixed(1)+'"':'')+'><span class="fill" style="width:'+(known?percent:0)+'%"></span><i class="milestone half '+(percent!==null&&percent>=50?'reached':'')+'"></i><i class="milestone full '+(percent!==null&&percent>=100?'reached':'')+'"></i></div><div class="milestone-labels"><span>0</span><span>50%</span><span>100%</span></div><small class="done-count">'+(known?fmt(done)+' / '+fmt(total)+' levels cleared':'Unavailable')+'</small>' +ATPolish.milestoneMarkup(done,total,i)+tocMarkup(i)+rankButton(i)+'</article>';
  }).join('');
 }
 function compareLine(label,a,b){return '<div class="compare-line"><b class="s-color">'+fmt(a)+'</b><span>'+esc(label)+'</span><b class="m-color">'+fmt(b)+'</b></div>';}
@@ -287,7 +295,7 @@ function comparePage(){
  const g=gs.find(g=>String(g.id)===compareGame);let scores='';
  if(g){if(compareMode==='cooperative')scores=levels(g).map(l=>compareLine('Level '+l,scoreAt(ca,g,l),scoreAt(cb,g,l))).join('');
  else {const best=p=>p?Math.max(0,...p.scores.filter(x=>String(x.gameId)===String(g.id)).map(x=>num(x.highScore)||0)):null;scores=compareLine('Best score',best(a),best(b));}}
- return '<div class="section-heading"><h2>Compare</h2></div><div class="compare-card"><div class="compare-line"><b class="s-color compare-player">'+miniAvatar('s')+'Smarty</b><span>Selected venue</span><b class="m-color compare-player">'+miniAvatar('m')+'Micki</b></div>'+compareLine('Total score',a?.totalScore,b?.totalScore)+compareLine('Player rank',a?.playerRank,b?.playerRank)+compareLine('Venue position',a?.standing,b?.standing)+compareLine(catalogue()?'Co-op levels / '+total:'Co-op levels',complete(0),complete(1))+compareLine('Badges earned',bn(0),bn(1))+'</div><div class="compare-links"><button type="button" data-scroll-gamesscores>Game scores ↓</button></div>'+leaderboardPage()+'<div class="section-heading" id="gameScores"><h2>Game scores</h2></div><div class="controls">'+segments([['cooperative','Cooperative'],['competitive','Competitive']],compareMode,'comparemode')+'<select id="compareGame" aria-label="Choose game">'+gs.map(g=>'<option value="'+esc(g.id)+'" '+(String(g.id)===compareGame?'selected':'')+'>'+esc(g.room?.name+' · '+g.name)+'</option>').join('')+'</select></div><div class="compare-card">'+(scores||'<p class="empty">Scores unavailable</p>')+'</div>';
+ return '<div class="section-heading"><h2>Compare</h2></div><div class="compare-card"><div class="compare-line"><b class="s-color compare-player">'+miniAvatar('s')+'Smarty</b><span>Selected venue</span><b class="m-color compare-player">'+miniAvatar('m')+'Micki</b></div>'+compareLine('All-time score',tocSummary(0).allTime?.score??a?.totalScore,tocSummary(1).allTime?.score??b?.totalScore)+compareLine('Annual '+ActivateTOC.yearAt()+' score',tocSummary(0).current?.score,tocSummary(1).current?.score)+compareLine('Annual venue rank',tocSummary(0).rank,tocSummary(1).rank)+compareLine('Player rank',a?.playerRank,b?.playerRank)+compareLine('Venue position',a?.standing,b?.standing)+compareLine(catalogue()?'Co-op levels / '+total:'Co-op levels',complete(0),complete(1))+compareLine('Badges earned',bn(0),bn(1))+'</div><div class="compare-links"><button type="button" data-scroll-gamesscores>Game scores ↓</button></div>'+leaderboardPage()+'<div class="section-heading" id="gameScores"><h2>Game scores</h2></div><div class="controls">'+segments([['cooperative','Cooperative'],['competitive','Competitive']],compareMode,'comparemode')+'<select id="compareGame" aria-label="Choose game">'+gs.map(g=>'<option value="'+esc(g.id)+'" '+(String(g.id)===compareGame?'selected':'')+'>'+esc(g.room?.name+' · '+g.name)+'</option>').join('')+'</select></div><div class="compare-card">'+(scores||'<p class="empty">Scores unavailable</p>')+'</div>';
 }
 let previousCompletionMarkup=null;
 function render(){
@@ -319,3 +327,4 @@ $('venue').addEventListener('change',()=>{if(busy){$('venue').value=venue;return
 $('refresh').addEventListener('click',refresh);
 // Load cached scores on reopen and visibility changes; Sync is the only refresh for previously loaded locations.
 normalizeCache();ATPolish.install();fillVenues();render();if(needsInitialFetch(venue))refresh();
+setInterval(()=>{if(!document.hidden&&!busy&&view!=='badges'){const html=completionCards();if(html!==previousCompletionMarkup){const c=document.getElementById('completion');c.innerHTML=html;previousCompletionMarkup=html;}}},60000);
