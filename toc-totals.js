@@ -87,7 +87,8 @@
     const previous=Object.values(next.annual).filter(x=>x.year<year).sort((a,b)=>b.year-a.year);
     const attemptYear=yearAt(next.lastAttempt?.capturedAt);
     const latestAttempt=attemptYear===year?next.lastAttempt:null;
-    const fresh=!!(current&&latestAttempt&&['ok','all-time-unavailable'].includes(latestAttempt.status)&&latestAttempt.capturedAt===current.capturedAt&&Date.parse(now)>=Date.parse(current.capturedAt)&&Date.parse(now)-Date.parse(current.capturedAt)<=86400000);
+    const nowMs=new Date(now).valueOf();
+    const fresh=!!(current&&latestAttempt&&['ok','all-time-unavailable'].includes(latestAttempt.status)&&latestAttempt.capturedAt===current.capturedAt&&nowMs>=Date.parse(current.capturedAt)&&nowMs-Date.parse(current.capturedAt)<=86400000);
     return {year,tournamentYear:year+1,current,previous,allTime:next.allTime,latestAttempt,fresh,rank:current?.rank??null,top30:current?.rank!=null?current.rank<=30:null};
   }
   return Object.freeze({yearAt,asInt,asRank,clean,update,mergeSnapshot,failed,summary});

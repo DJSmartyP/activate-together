@@ -1,10 +1,47 @@
-.toc-mini{border:1px solid #66758a66;border-radius:10px;margin-top:6px;padding:7px 8px;background:#070b15;color:#f0f4fc;min-width:0}
-.toc-mini-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px;font-weight:800;font-size:12px;letter-spacing:.03em}
-.toc-mini-head span,.toc-mini small{color:#b6c3d7;font-size:11px;line-height:1.3;letter-spacing:0;font-weight:500}
-.toc-mini-numbers{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:5px 0}
-.toc-mini-numbers span{min-width:0;display:grid;gap:2px}
-.toc-mini-numbers b{font-size:clamp(13px,3.7vw,20px);font-variant-numeric:tabular-nums;line-height:1.1;overflow-wrap:anywhere}
-.toc-mini-rank{display:grid;gap:2px;line-height:1.25;font-size:11px;color:#d8e2f5}
-.toc-mini-rank.qualifying b{color:#a7f3b4}
-@media(max-width:360px){.toc-mini{padding:6px 5px}.toc-mini-head span{display:block}.toc-mini-numbers{grid-template-columns:1fr}.toc-mini-rank{font-size:11px}}
-.toc-history{border-top:1px solid #66758a66;margin-top:6px;padding-top:6px;display:grid;gap:2px;font-size:11px;line-height:1.3;color:#d2dded}.toc-history b{font-size:11px;color:#ffd58c}
+/* Tournament lives beside the co-op cabinet, with a detailed panel in Compare. */
+.toc-strip[hidden]{display:none!important}
+.toc-strip{display:grid;width:100%;text-align:left;gap:6px;margin:0 0 9px;padding:8px 10px;border:1px solid #787296;border-radius:9px;background:linear-gradient(108deg,#24202f,#182832);color:var(--text);box-shadow:0 2px 0 #090a13;cursor:pointer;min-width:0}
+.toc-strip:hover{border-color:#c6a1ef}
+.toc-strip:focus-visible,.toc-archive summary:focus-visible,#tocTitle:focus-visible{outline:3px solid var(--yellow);outline-offset:2px}
+.toc-strip-top{display:flex;align-items:baseline;gap:6px;min-width:0}
+.toc-strip-top strong{color:var(--yellow);font:900 15px/1.2 Tektur,system-ui,sans-serif;white-space:nowrap}
+.toc-strip-top>span:not(.toc-open-arrow){font-size:11px;flex:1;min-width:0;overflow-wrap:anywhere;color:var(--muted)}
+.toc-open-arrow{font-size:22px;line-height:1;color:#dec9fa;flex:none}
+.toc-strip-players{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.toc-strip-person{min-width:0;display:grid;gap:3px;padding:4px 6px;border-inline-start:2px solid var(--person);border-radius:3px;background:#0d1020bd}
+.toc-strip-name{display:flex;align-items:center;gap:4px;min-width:0;font-size:12px}
+.toc-strip-name .mini-avatar{width:20px;height:20px;flex:none}
+.toc-strip-name b{overflow-wrap:anywhere;min-width:0}
+.toc-strip-name strong{font:900 clamp(16px,4.2vw,22px)/1 Tektur,system-ui,sans-serif;margin-left:auto;color:var(--person);white-space:nowrap;font-variant-numeric:tabular-nums}
+.toc-strip-person>small{color:#d5d8e4;font-size:11px;line-height:1.2;overflow-wrap:anywhere}
+.toc-strip-date{color:var(--muted);font-size:10px;line-height:1.3}
+.toc-in-top30{color:#9ff4bd!important}
+.toc-detail{min-width:0;background:linear-gradient(135deg,#24202f,#161c29);border:1px solid #696981;border-radius:10px;padding:12px;margin:0 0 12px;scroll-margin-top:calc(var(--navH) + 8px);box-shadow:0 3px 0 #080913}
+.toc-detail-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.toc-kicker{font-size:11px;letter-spacing:.04em;font-weight:800;color:var(--yellow);text-transform:uppercase}
+.toc-detail-header h2{font:900 clamp(18px,4.5vw,26px)/1.16 Tektur,system-ui,sans-serif;margin:2px 0;color:var(--text)}
+.toc-detail-header small{font-size:12px;color:var(--muted)}
+.toc-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.toc-detail-person{display:flex;flex-direction:column;gap:5px;min-width:0;border:1px solid #525669;border-top:3px solid var(--person);border-radius:8px;background:#10131e;padding:10px}
+.toc-detail-name{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--person);min-width:0}
+.toc-detail-name .mini-avatar{width:24px;height:24px}
+.toc-detail-person small{font-size:11px;color:var(--muted);line-height:1.3;overflow-wrap:anywhere}
+.toc-annual-points{font:900 clamp(20px,5.4vw,32px)/1.15 Tektur,system-ui,sans-serif;color:var(--person);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.toc-season-standing{display:flex;gap:7px;align-items:center;flex-wrap:wrap;border-top:1px solid #525669;margin-top:3px;padding-top:6px}
+.toc-season-standing>strong{font:900 clamp(22px,5.2vw,30px)/1 Tektur,system-ui,sans-serif;color:var(--person);font-variant-numeric:tabular-nums}
+.toc-season-standing span{min-width:0;flex:1;display:grid;gap:2px}
+.toc-season-standing b{font-size:12px;color:var(--text);line-height:1.2;overflow-wrap:anywhere}
+.toc-verified-note{min-height:2.6em}
+.toc-lifetime{display:grid;gap:2px;border-top:1px solid #525669;padding-top:6px;margin-top:auto}
+.toc-lifetime span{font-size:11px;color:var(--muted)}
+.toc-lifetime b{font-size:17px;color:var(--text);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.toc-caption{font-size:11px;color:#c2c6d7;line-height:1.4;margin:9px 0 0}
+.toc-archive{margin-top:9px;border-top:1px solid #525669}
+.toc-archive summary{min-height:44px;display:list-item;padding:12px 0;font-size:13px;font-weight:800;color:var(--yellow);cursor:pointer}
+.toc-archive-year{padding:7px 0;border-top:1px solid #525669}
+.toc-archive-year h3{font-size:13px;color:var(--text);margin-bottom:7px}
+.toc-archive-record{display:grid;gap:3px;min-width:0;border-inline-start:2px solid var(--person);padding:4px 6px;border-radius:3px;background:#0d1020bd}
+.toc-archive-record b{font-size:13px}
+.toc-archive-record span{font-size:13px;color:var(--text);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.toc-archive-record small{font-size:11px;color:var(--muted);line-height:1.3;overflow-wrap:anywhere}
+@media(max-width:360px){.toc-strip{padding:6px 7px}.toc-strip-players{gap:5px}.toc-strip-name .mini-avatar{display:none}.toc-strip-person{padding:4px 5px}.toc-strip-name{font-size:11px}.toc-strip-name strong{font-size:17px}.toc-detail{padding:8px}.toc-detail-grid{gap:5px}.toc-detail-person{padding:7px}.toc-detail-name .mini-avatar{width:20px;height:20px}.toc-season-standing{gap:4px}.toc-season-standing b{font-size:11px}.toc-annual-points{font-size:20px}}

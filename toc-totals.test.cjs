@@ -19,3 +19,4 @@ test('failed fetch retains last verified but not fresh rank',()=>{let r=T.update
 test('old snapshot rank explicitly stale',()=>a.equal(sum(T.update(null,d(),c()),'2026-12-30T13:00:00Z').fresh,false));
 test('late older response cannot overwrite newer capture',()=>{let newer='2026-12-28T13:00:00Z';let r=T.update(null,d(250,2),c(newer));r=T.update(r,d(100,20),c());a.equal(sum(r,newer).current.score,250)});
 test('London year boundary',()=>{a.equal(T.yearAt('2026-12-31T23:59:59Z'),2026);a.equal(T.yearAt('2027-01-01T00:00:00Z'),2027)});
+test('fresh browser Date retains sub-second precision',()=>{const at='2026-12-28T12:00:00.259Z';a.equal(sum(T.update(null,d(),c(at)),new Date('2026-12-28T12:00:00.448Z')).fresh,true)});
