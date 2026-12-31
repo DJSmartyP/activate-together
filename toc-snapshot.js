@@ -6,7 +6,7 @@ window.ACTIVATE_TOC_SNAPSHOTS = [
     "yearlyScore": 871320,
     "yearlyRank": 3,
     "totalScore": 871320,
-    "capturedAt": "2026-12-28T16:24:01.946Z"
+    "capturedAt": "2026-12-31T23:55:38.157Z"
   },
   {
     "playerName": "MickiLouise",
@@ -14,6 +14,6 @@ window.ACTIVATE_TOC_SNAPSHOTS = [
     "yearlyScore": 574795,
     "yearlyRank": 7,
     "totalScore": 574795,
-    "capturedAt": "2026-12-28T16:24:02.603Z"
+    "capturedAt": "2026-12-31T23:55:38.877Z"
   }
 ];
